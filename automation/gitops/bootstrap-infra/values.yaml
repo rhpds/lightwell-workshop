@@ -122,8 +122,8 @@ opencodeImage:
   namespace: lightwell-images
   name: sdlc-opencode
   gitUrl: https://github.com/rhpds/lw-sdlc-opencode.git
-  gitRef: "5a974bf"
-  tag: sha-5a974bf
+  gitRef: "7971cad53b5952218b39490d5fa40c5e60b71886"
+  tag: sha-7971cad
   dockerfilePath: container/Dockerfile
   contextDir: ""
 
