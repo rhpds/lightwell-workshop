@@ -8,7 +8,7 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
-Last updated: 2026-12-02 (ADR-070 comment gate `/approve-plan`|`/tweak-plan`; ADR-072 Dev Spaces on re-fail)
+Last updated: 2026-12-02 (shipped gated adapt-plan + Dev Spaces on v8nml; E2E PASS on 2tj57; image sha-01d62ed)
 Last updated: 2026-12-02 (AO/AAP removed from charts; helper renamed remediation-helper; Tekton-only)
 Last updated: 2026-12-02 (ADR-070 adapt-plan ephemeral Agent Sandbox)
 Last updated: 2026-11-24 (Tekton remediation control plane, tenant `6wprg`)
@@ -29,15 +29,16 @@ Last updated: 2026-11-19 (Module 3 procedural restructure; Antora build verified
 
 ## Recently done
 
-- **Comment-gated adapt-plan + Dev Spaces re-fail (2 Dec, ADR-070/072).**
-  First not-green run kicks `adapt-plan` with `mode=plan` (issue only).
-  GitLab issue Note Hook → EventListener `adapt-plan-issue-note` starts
-  `mode=apply` (`/approve-plan`) or `mode=tweak` (`/tweak-plan …`).
-  Adapt fix branch still red → DevWorkspace in `devspaces-{guid}` + factory
-  URL comment (no new plan). Cluster: `automation/gitops/cluster/devspaces`
-  (operator + CheCluster). Tenant: issue EL, note webhook on seed, DevSpaces
-  ns/RBAC. Acme PaC updated in sibling repos (push remotes still needed).
-  Rebuild/push `lw-sdlc-opencode` for gated runner/agent before live prove.
+- **Shipped gated adapt-plan + Dev Spaces (2 Dec, ADR-070/072, cluster v8nml).**
+  `MODE=plan` creates the GitLab issue deterministically (no LLM flake);
+  `/approve-plan`|`/tweak-plan` → apply/tweak Sandbox. Re-fail on
+  `lightwell/adapt-*` → DevWorkspace + factory URL. Image
+  `sdlc-opencode:sha-01d62ed`. Dev Spaces CheCluster Active at
+  `https://devspaces.apps.cluster-v8nml.dyn.redhatworkshops.io`.
+  E2E `./qa-automation/test-adapt-plan-flow.sh 2tj57` → **PASS** (issue !2).
+  Acme `.tekton` on GitHub + all four tenant GitLab groups; note webhooks on.
+  Still open: live prove of `/approve-plan` apply + second-failure Dev Spaces
+  link on a real red MR.
   → [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction)
   → [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure)
 
@@ -551,16 +552,6 @@ Orchestrator → MR Verifier, ~90s from trigger to MR.
   → [ADR-017](ADR.md#adr-017--keyless-signing-via-tas--tekton-chains)
 
 ## Next up
-
-00aj. **Ship gated adapt-plan + Dev Spaces.** Rebuild/push `lw-sdlc-opencode`
-   (gated `adapt-plan-autonomous.sh` + agent/skill), bump
-   `sdlc.opencodeImageTag`, sync infra (`devspaces` Application) + tenant
-   (Pipeline params, issue EL, DevSpaces ns, note webhooks), push Acme
-   `.tekton` to the three remotes, then
-   `./qa-automation/test-adapt-plan-flow.sh <guid>` (plan issue only; prove
-   `/approve-plan` and re-fail Dev Spaces link separately).
-   → [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction)
-   → [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure)
 
 00ai. **Deploy fires before Merged (deferred 10 Nov, `f6rc7`).** Not a
    Merged bug — Deploy is decoupled (bridge POSTs on any Argo
