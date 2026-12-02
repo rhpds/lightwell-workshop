@@ -4,7 +4,9 @@
 
 gitops:
   repoURL: https://github.com/rhpds/lightwell-workshop.git
-  targetRevision: main
+  # Dev cluster tracks v2-main (AO/AAP removed, adapt-plan + Dev Spaces).
+  # Catalog / AgnosticV production orders should keep overriding to main.
+  targetRevision: v2-main
 
 argocd:
   namespace: openshift-gitops
