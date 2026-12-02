@@ -34,7 +34,7 @@ gitlab:
     # so keep this consistent with policy.approval below.
     - name: wire-transfer-svc
       sourceRepo: https://github.com/redhat-ads-tech/wire-transfer-svc.git
-      sourceRef: main
+      sourceRef: v2-main
       # Injected as .lightwell/policy.json during seed (overrides upstream if
       # present). Intake reads this after the TPA blast-radius query.
       policy:
