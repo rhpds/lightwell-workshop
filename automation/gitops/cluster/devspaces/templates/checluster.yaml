@@ -1,0 +1,27 @@
+{{- if .Values.enabled }}
+# Applied after the operator installs the CheCluster CRD (SkipDryRun).
+apiVersion: org.eclipse.che/v2
+kind: CheCluster
+metadata:
+  name: {{ .Values.cheCluster.name }}
+  namespace: {{ .Values.cheCluster.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  components:
+    cheServer:
+      debug: false
+      logLevel: INFO
+    metrics:
+      enable: true
+  devEnvironments:
+    startTimeoutSeconds: 300
+    defaultEditor: che-incubator/che-code/latest
+    defaultNamespace:
+      autoProvision: true
+      template: <username>-devspaces
+    storage:
+      pvcStrategy: per-user
+  networking: {}
+{{- end }}

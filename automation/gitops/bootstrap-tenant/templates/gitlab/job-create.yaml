@@ -218,35 +218,39 @@ spec:
               seed_app "acme-deployment" "{{ .Values.apps.repoURL }}" "main" '' "public" "false"
               {{- end }}
 
-              # MR webhooks → EDA for every AO-owned app. Students always merge
-              # in GitLab; EDA starts the AO "merged" lifecycle trigger (no AO merge).
-              ensure_mr_webhook() {
+              # Issue Note Hook → adapt-plan apply|tweak (/approve-plan, /tweak-plan).
+              ADAPT_NOTE_URL="{{ include "bootstrap-tenant.adaptPlanNoteWebhookUrl" . }}"
+              ensure_adapt_note_webhook() {
                 local path="$1"
                 local enc id hook_id code
                 enc=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=''))" "${path}")
                 id=$(curl -sk -H "PRIVATE-TOKEN: ${ROOT_TOKEN}" \
                   "${GITLAB_HOST}/api/v4/projects/${enc}" | python3 -c "import json,sys; print(json.load(sys.stdin).get('id',''))" || true)
                 if [ -z "${id}" ]; then
-                  echo "WARNING: project ${path} not found — skip MR webhook"
+                  echo "WARNING: project ${path} not found — skip adapt-plan note webhook"
                   return 0
                 fi
-                echo "Ensuring GitLab MR webhook on ${path} → ${GITLAB_WEBHOOK_URL}..."
+                echo "Ensuring GitLab issue-note webhook on ${path} → ${ADAPT_NOTE_URL}..."
                 hook_id=$(curl -sk -H "PRIVATE-TOKEN: ${ROOT_TOKEN}" \
-                  "${GITLAB_HOST}/api/v4/projects/${id}/hooks" | python3 -c 'import json,sys; t=sys.argv[1].rstrip("/"); h=next((x for x in json.load(sys.stdin) if (x.get("url") or "").rstrip("/")==t and x.get("merge_requests_events")), None); print(h["id"] if h else "")' "${GITLAB_WEBHOOK_URL}" || true)
+                  "${GITLAB_HOST}/api/v4/projects/${id}/hooks" | python3 -c 'import json,sys; t=sys.argv[1].rstrip("/"); h=next((x for x in json.load(sys.stdin) if (x.get("url") or "").rstrip("/")==t and x.get("note_events")), None); print(h["id"] if h else "")' "${ADAPT_NOTE_URL}" || true)
                 if [ -n "${hook_id}" ]; then
-                  echo "GitLab MR webhook already present (id=${hook_id})"
+                  echo "GitLab adapt-plan note webhook already present (id=${hook_id})"
                   return 0
                 fi
                 code=$(curl -sk -o /tmp/hook.json -w '%{http_code}' \
                   -H "PRIVATE-TOKEN: ${ROOT_TOKEN}" -H "Content-Type: application/json" \
                   -X POST "${GITLAB_HOST}/api/v4/projects/${id}/hooks" \
-                  -d "{\"url\":\"${GITLAB_WEBHOOK_URL}\",\"push_events\":false,\"merge_requests_events\":true,\"enable_ssl_verification\":false}")
+                  -d "{\"url\":\"${ADAPT_NOTE_URL}\",\"push_events\":false,\"merge_requests_events\":false,\"note_events\":true,\"enable_ssl_verification\":false}")
                 if [ "${code}" = "201" ]; then
-                  echo "GitLab MR webhook created on ${path}"
+                  echo "GitLab adapt-plan note webhook created on ${path}"
                 else
-                  echo "ERROR: GitLab webhook create failed for ${path} (HTTP ${code})"; cat /tmp/hook.json; exit 1
+                  echo "ERROR: adapt-plan note webhook failed for ${path} (HTTP ${code})"; cat /tmp/hook.json; exit 1
                 fi
               }
-              # Tekton path: Nexus → lightwell-intake. No GitLab→EDA MR webhooks.
+              {{- if and .Values.sdlc.enabled (.Values.sdlc.adaptPlan.enabled | default true) }}
+              {{- range .Values.gitlab.appSeeds }}
+              ensure_adapt_note_webhook "${GROUP}/{{ .name }}"
+              {{- end }}
+              {{- end }}
 
               echo "GitLab tenant provisioning complete"

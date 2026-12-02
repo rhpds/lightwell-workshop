@@ -135,6 +135,22 @@ agentSandbox:
       labels:
         release: kube-prometheus-stack
 
+# OpenShift Dev Spaces (CodeReady) — second-failure escalation from adapt-plan.
+# Operator + CheCluster; per-tenant DevWorkspaces live in bootstrap-tenant.
+devspaces:
+  enabled: true
+  subscription:
+    name: devspaces
+    channel: stable
+    # Prefer the RHDP snapshot catalog (same as other cluster operators).
+    source: redhat-operators-snapshot-v5
+    sourceNamespace: openshift-marketplace
+    startingCSV: ""
+    namespace: openshift-operators
+  cheCluster:
+    name: devspaces
+    namespace: openshift-devspaces
+
 # Shared trace store for Sandbox agents. One Tempo + collector for the cluster.
 # Tenants do not install this; Sandbox/opencode exports OTLP at the endpoint below.
 lightwellObservability:

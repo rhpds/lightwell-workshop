@@ -1,0 +1,28 @@
+{{- if .Values.devspaces.enabled }}
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+{{ include "app-of-apps.metadata" (dict "name" "devspaces" "namespace" .Values.argocd.namespace "syncWave" "2") }}
+spec:
+  destination:
+    namespace: {{ .Values.devspaces.cheCluster.namespace }}
+    server: https://kubernetes.default.svc
+  project: default
+  source:
+    path: automation/gitops/cluster/devspaces
+    repoURL: {{ .Values.gitops.repoURL }}
+    targetRevision: {{ .Values.gitops.targetRevision }}
+    helm:
+      valuesObject:
+        enabled: {{ .Values.devspaces.enabled }}
+        subscription:
+          name: {{ .Values.devspaces.subscription.name }}
+          channel: {{ .Values.devspaces.subscription.channel }}
+          source: {{ .Values.devspaces.subscription.source }}
+          sourceNamespace: {{ .Values.devspaces.subscription.sourceNamespace }}
+          startingCSV: {{ .Values.devspaces.subscription.startingCSV | quote }}
+          namespace: {{ .Values.devspaces.subscription.namespace }}
+        cheCluster:
+          name: {{ .Values.devspaces.cheCluster.name }}
+          namespace: {{ .Values.devspaces.cheCluster.namespace }}
+{{ include "app-of-apps.syncPolicy" . | indent 2 }}
+{{- end }}

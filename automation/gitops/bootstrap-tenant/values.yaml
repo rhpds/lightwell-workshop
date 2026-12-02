@@ -200,7 +200,7 @@ sdlc:
   opencodeImage: ""
   opencodeImageNamespace: lightwell-images
   opencodeImageName: sdlc-opencode
-  opencodeImageTag: sha-9b9cd92
+  opencodeImageTag: sha-19e9d6e
   opencodeImagePullPolicy: IfNotPresent
   opencodeBaseUrl: "" # default http://opencode.{sdlc.ns}.svc:4096
   # OpenCode tool permission: ask | allow | deny, or a per-tool map.
@@ -209,10 +209,17 @@ sdlc:
   opencodeServerUsername: opencode
   opencodeServerPassword: "" # default tenant password if empty
   # Ephemeral Agent Sandbox per build-pull-request failure (ADR-070).
-  # Each run is independent — no shared serve queue, no human plan accept.
+  # First run MODE=plan (issue only). Apply/tweak only after /approve-plan
+  # or /tweak-plan on that issue. Second CI failure on an adapt fix MR opens
+  # a tenant Dev Spaces workspace and comments the link (ADR-071).
   adaptPlan:
     enabled: true
     timeoutSec: 1800
+    devspaces:
+      enabled: true
+      namespace: "" # default devspaces-{guid}
+      # Factory URL host from CheCluster status.cheURL; override if Route differs.
+      factoryBaseUrl: ""
 
   llm:
     # Shared RHDP MaaS gateway. AgnosticV overrides this with the per-tenant

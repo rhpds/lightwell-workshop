@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end reporter for ADR-070 autonomous adapt-plan flow.
+# End-to-end reporter for ADR-070 gated adapt-plan flow (default MODE=plan).
 #
 # Stages reported (PASS/FAIL/SKIP):
 #   1. prerequisites   — Pipeline adapt-plan + SDLC ns + Agent Sandbox CRD
@@ -7,7 +7,7 @@
 #   3. sandbox         — ephemeral Sandbox CR appears for the run-id
 #   4. pipelinerun     — adapt-plan PipelineRun reaches Succeeded|Failed
 #   5. issue           — GitLab issue with lightwell-adapt-plan (optional with --skip-gitlab)
-#   6. fix-mr          — GitLab MR labeled/closing the issue (optional)
+#   6. fix-mr          — skipped for MODE=plan (apply/tweak only); optional otherwise
 #   7. cleanup         — ephemeral Sandbox gone after the run
 #
 # Usage:
@@ -126,6 +126,8 @@ spec:
       value: ${BUNDLE_ESC}
     - name: run-id
       value: "${RUN_ID}"
+    - name: mode
+      value: "plan"
   taskRunTemplate:
     serviceAccountName: pipeline
 EOF
@@ -231,15 +233,14 @@ for m in mrs:
       if [[ -n "$MRHIT" ]]; then
         stage fix-mr PASS "MR !${MRHIT} closes #${HIT}"
       else
-        # Findings-only is valid when the agent labels lightwell-adapt-applied without an MR
-        # (e.g. synthetic e2e bundle / clone blocked). Treat as PASS with note.
+        # MODE=plan (default E2E) must not open a fix MR — issue alone is success.
         LABELS=$(curl -sk --header "PRIVATE-TOKEN: ${GL_TOK}" \
           "${API}/projects/${ENC}/issues/${HIT}" 2>/dev/null \
           | python3 -c 'import json,sys; d=json.load(sys.stdin); print(",".join(d.get("labels") or []))' 2>/dev/null || true)
         if [[ ",${LABELS}," == *",lightwell-adapt-applied,"* ]]; then
           stage fix-mr PASS "no MR; issue #${HIT} labeled lightwell-adapt-applied (findings path)"
         elif [[ "${REPORT[*]}" == *"PASS|pipelinerun|"* ]]; then
-          stage fix-mr FAIL "no open MR with Closes #${HIT}"
+          stage fix-mr SKIP "MODE=plan: issue only; fix MR waits for /approve-plan|/tweak-plan"
         else
           stage fix-mr SKIP "pipeline did not succeed; fix MR not expected"
         fi

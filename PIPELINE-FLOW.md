@@ -38,7 +38,7 @@ flowchart TD
   B --> C[Renovate opens MR]
   C --> D[2. build-pull-request]
   D -->|green| E[Person merges]
-  D -->|not green| F[adapt-plan<br/>ephemeral Sandbox]
+  D -->|not green| F[adapt-plan plan<br/>then /approve|/tweak]
   F --> G[Fix MR]
   G --> D
   E --> H[3. build-push-to-main]
@@ -48,7 +48,7 @@ flowchart TD
 | Pipeline | Trigger | Author of the change |
 |----------|---------|----------------------|
 | `lightwell-intake` | Nexus webhook → Route/EL `lightwell-intake-{guid}` | none (orchestration only) |
-| `build-pull-request` | GitLab MR event (Pipelines as Code) | Renovate (+ adapt-plan fix MR if tests fail) |
+| `build-pull-request` | GitLab MR event (Pipelines as Code) | Renovate (+ adapt-plan plan → approve/tweak → fix MR; Dev Spaces on re-fail) |
 | `build-push-to-main` | GitLab push to `main` (Pipelines as Code) | merge commit |
 
 Path 1 (`report-generator-app`, `remediation_owner=renovate`): intake skips
@@ -134,31 +134,32 @@ flowchart TD
 | Regression scan | Yes |
 | License compliance | Yes |
 
-### Failure junction — `adapt-plan` (ADR-070)
+### Failure junction — `adapt-plan` (ADR-070, ADR-072)
 
 When measured validation is **not** green. `build-pull-request` still ends
-**Failed** (merge stays blocked). Adapt-plan runs **async** and in parallel
-across failures (one ephemeral Agent Sandbox per run).
+**Failed** (merge stays blocked). First failure opens a **plan-only** issue.
+Implementation waits for `/approve-plan` or `/tweak-plan` on that issue.
+A second failure on an adapt fix branch opens Dev Spaces instead of re-planning.
 
 ```mermaid
 flowchart TD
-  RV[report-validation<br/>not green] --> B[Write failure bundle]
-  B --> K[Create PipelineRun adapt-plan<br/>fire-and-forget]
-  K --> F[build-pull-request ends Failed<br/>Merge blocked]
-  K --> AP[adapt-plan PipelineRun]
-  AP --> SB[Create Sandbox/adapt-*<br/>in sdlc-guid]
-  SB --> AG[opencode adapt-plan agent<br/>autonomous — no accept gate]
-  AG --> I[GitLab issue<br/>Proposal + Tasks + marker]
-  I --> X[Implement src/main, src/test,<br/>REMEDIATION.md — never pom.xml]
-  X --> V{mvn verify<br/>green?}
-  V -->|yes| FIX[Open fix MR<br/>Closes #issue]
-  V -->|no after rounds| NOTE[issue-note findings]
-  FIX --> CU[Delete ephemeral Sandbox]
-  NOTE --> CU
-  FIX -.->|PaC on fix / bump branch| RV2[build-pull-request again]
+  RV[report-validation<br/>not green] --> BR{branch lightwell/adapt-*?}
+  BR -->|no — first failure| B[Write failure bundle]
+  B --> K[PipelineRun adapt-plan<br/>mode=plan]
+  K --> F[build-pull-request Failed]
+  K --> SB[Sandbox/adapt-*]
+  SB --> I[GitLab issue<br/>Proposal + Tasks]
+  I --> H{issue comment}
+  H -->|/approve-plan| AP[PipelineRun mode=apply]
+  H -->|/tweak-plan …| TW[PipelineRun mode=tweak]
+  AP --> X[Implement + fix MR<br/>Closes #issue]
+  TW --> X
+  X -.->|PaC on fix branch| RV2[build-pull-request again]
+  BR -->|yes — re-fail| DS[Create DevWorkspace<br/>in devspaces-guid]
+  DS --> L[Comment factory URL<br/>on issue / MR]
 ```
 
-E2E reporter: `qa-automation/test-adapt-plan-flow.sh <guid>`.  
+E2E reporter: `qa-automation/test-adapt-plan-flow.sh <guid>` (plan mode).  
 Spec: [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/).
 
 ---
@@ -203,7 +204,7 @@ reconciles; `wait-for-argo` is what tells the incident the rollout finished.
 |-------|--------------------|
 | `lightwell-intake` | PipelineRun Succeeded; SNOW parent open; **TPA** blast radius resolved; RenovateJob(s) for platform-owned (`remediation_owner=platform`) hits |
 | Renovate | MR(s) with dependency bump (and policy/risk text on Path 2) |
-| `build-pull-request` | Green: validation table filled; Merge enabled. Not green: async adapt-plan Sandbox session (ADR-070); Merge stays blocked |
+| `build-pull-request` | Green: validation table filled; Merge enabled. Not green: async adapt-plan `mode=plan` (ADR-070); apply after `/approve-plan`/`/tweak-plan`; re-fail → Dev Spaces (ADR-072); Merge stays blocked |
 | Person merges | A human merges the bump MR (and the fix MR when the failure junction ran) |
 | `build-push-to-main` | Image in Nexus OCI; SBOM in TPA; promote commit on `acme-deployment`; Argo Healthy |
 | Close-out | Child/parent SNOW resolved when rollout is healthy; failed wait leaves child open with a comment |

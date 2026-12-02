@@ -1,0 +1,14 @@
+# Red Hat OpenShift Dev Spaces (formerly CodeReady Workspaces).
+# Operator Subscription in openshift-operators; CheCluster in openshift-devspaces.
+enabled: true
+subscription:
+  name: devspaces
+  channel: stable
+  source: redhat-operators-snapshot-v5
+  sourceNamespace: openshift-marketplace
+  # Empty → let OLM pick the latest CSV on the channel.
+  startingCSV: ""
+  namespace: openshift-operators
+cheCluster:
+  name: devspaces
+  namespace: openshift-devspaces

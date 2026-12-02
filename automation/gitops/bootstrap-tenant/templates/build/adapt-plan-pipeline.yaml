@@ -18,11 +18,11 @@ metadata:
   namespace: build-{{ .Values.guid }}
   annotations:
     argocd.argoproj.io/sync-wave: "2"
-    lightwell.io/flow: adapt-plan-autonomous
+    lightwell.io/flow: adapt-plan-gated
 spec:
   description: >
-    Ephemeral Agent Sandbox session per failure. Autonomous issue+plan+fix MR.
-    Parallel runs do not share Sandbox/opencode.
+    Ephemeral Agent Sandbox for adapt-plan. MODE=plan on CI failure (issue only);
+    MODE=apply|/tweak after GitLab issue comments /approve-plan or /tweak-plan.
   params:
     - name: bundle-json
       type: string
@@ -30,6 +30,18 @@ spec:
     - name: run-id
       type: string
       description: Unique suffix for Sandbox / branch naming
+    - name: mode
+      type: string
+      description: "plan | apply | tweak"
+      default: plan
+    - name: issue-iid
+      type: string
+      description: GitLab issue iid (required for apply/tweak)
+      default: ""
+    - name: comment-body
+      type: string
+      description: Issue note body (tweak instructions)
+      default: ""
   tasks:
     - name: run-sandbox-session
       params:
@@ -37,10 +49,19 @@ spec:
           value: $(params.bundle-json)
         - name: run-id
           value: $(params.run-id)
+        - name: mode
+          value: $(params.mode)
+        - name: issue-iid
+          value: $(params.issue-iid)
+        - name: comment-body
+          value: $(params.comment-body)
       taskSpec:
         params:
           - name: bundle-json
           - name: run-id
+          - name: mode
+          - name: issue-iid
+          - name: comment-body
         steps:
           - name: ephemeral-sandbox
             image: {{ .Values.cliImage | quote }}
@@ -57,6 +78,12 @@ spec:
                 value: $(params.bundle-json)
               - name: RUN_ID
                 value: $(params.run-id)
+              - name: ADAPT_PLAN_MODE
+                value: $(params.mode)
+              - name: ISSUE_IID
+                value: $(params.issue-iid)
+              - name: COMMENT_BODY
+                value: $(params.comment-body)
               - name: GUID
                 value: {{ .Values.guid | quote }}
             script: |
@@ -65,11 +92,19 @@ spec:
               RAW="adapt-${RUN_ID}"
               NAME=$(echo "$RAW" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g' | cut -c1-63 | sed 's/-$//')
               LLM_SECRET={{ include "bootstrap-tenant.opencodeLlmSecretName" . | quote }}
-              echo "STAGE kickoff: Creating Sandbox/${NAME} in ${SDLC_NS}"
+              MODE="${ADAPT_PLAN_MODE:-plan}"
+              echo "STAGE kickoff: Creating Sandbox/${NAME} in ${SDLC_NS} mode=${MODE}"
 
+              # comment-body may contain newlines — store via files
+              BUNDLE_FILE=$(mktemp)
+              COMMENT_FILE=$(mktemp)
+              printf '%s' "${BUNDLE_JSON}" > "${BUNDLE_FILE}"
+              printf '%s' "${COMMENT_BODY}" > "${COMMENT_FILE}"
               oc create secret generic "adapt-bundle-${NAME}" -n "${SDLC_NS}" \
-                --from-literal=lightwell-failure-bundle.json="${BUNDLE_JSON}" \
+                --from-file=lightwell-failure-bundle.json="${BUNDLE_FILE}" \
+                --from-file=comment-body.txt="${COMMENT_FILE}" \
                 --dry-run=client -o yaml | oc apply -f -
+              rm -f "${BUNDLE_FILE}" "${COMMENT_FILE}"
 
               # Heredoc body is column-0 relative; Helm already strips the common
               # script indent, so do not sed-strip further (that breaks nested YAML).
@@ -83,6 +118,7 @@ spec:
                   app: adapt-plan
                   lightwell.guid: "${GUID}"
                   lightwell.adapt-run: "${RUN_ID}"
+                  lightwell.adapt-mode: "${MODE}"
               spec:
                 operatingMode: Running
                 podTemplate:
@@ -115,6 +151,16 @@ spec:
                             value: /workspace/lightwell-failure-bundle.json
                           - name: ADAPT_PLAN_TIMEOUT_SEC
                             value: "${TIMEOUT_SEC}"
+                          - name: ADAPT_PLAN_MODE
+                            value: "${MODE}"
+                          - name: ISSUE_IID
+                            value: "${ISSUE_IID}"
+                          - name: COMMENT_BODY
+                            valueFrom:
+                              secretKeyRef:
+                                name: adapt-bundle-${NAME}
+                                key: comment-body.txt
+                                optional: true
                           - name: LIGHTWELL_GUID
                             value: "${GUID}"
                           - name: OPENAI_API_KEY

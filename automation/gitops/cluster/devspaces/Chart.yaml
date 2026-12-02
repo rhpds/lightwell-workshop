@@ -1,0 +1,6 @@
+apiVersion: v2
+name: lightwell-devspaces
+description: OpenShift Dev Spaces (CodeReady) operator + CheCluster for adapt-plan escalation
+type: application
+version: 0.1.0
+appVersion: "3.x"

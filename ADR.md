@@ -762,11 +762,11 @@ Copy and fill for each new decision:
 | Field | Content |
 |-------|---------|
 | **Date** | 2026-12-02 |
-| **Title** | Failed `build-pull-request` kicks off an autonomous ephemeral Agent Sandbox adapt-plan session (issue + fix MR, no accept gate) |
-| **Context** | Not-green validation only failed the PipelineRun. Incompatible bumps need an agent fix loop. The long-lived `Sandbox/opencode` serializes work; a human plan-accept gate added latency. Sessions must scale independently on the Red Hat Agent Sandbox operator. |
-| **Decision** | (1) On not-green measured validation, `report-validation` writes a failure bundle and **asynchronously** creates PipelineRun `adapt-plan` in `build-{guid}`; the parent still ends **Failed** so merge stays blocked. (2) Each adapt-plan run creates its own `Sandbox/adapt-…` in `sdlc-{guid}` (not `Sandbox/opencode`) so sessions run in parallel. (3) The Sandbox runs `scripts/adapt-plan-autonomous.sh`: one OpenCode session with agent `adapt-plan` creates/updates the GitLab issue (Proposal + Tasks), implements under `src/main/`, `src/test/`, `REMEDIATION.md`, and opens a fix MR (`Closes #iid`) **without** waiting for `lightwell-plan-accepted`. (4) Labels `lightwell-adapt-plan` / `lightwell-adapt-applied` are audit only. (5) Never edit `pom.xml`. (6) Delete the ephemeral Sandbox when the runner exits. |
-| **Consequences** | Parallel failures do not queue on `opencode serve`. Requires adapt-plan Pipeline + RBAC in `bootstrap-tenant`, an image that includes the autonomous runner, and PaC `build-namespace`. Two MRs (bump + fix) until merge choreography is automated. E2E: `qa-automation/test-adapt-plan-flow.sh`. Spec: [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/). |
-| **Relates** | [ADR-069](#adr-069--tekton-runs-are-the-remediation-control-plane), [ADR-067](#adr-067--use-the-red-hat-build-of-agent-sandbox), [PIPELINE-FLOW.md](PIPELINE-FLOW.md), [ADR-004](#adr-004--unattended-opencode-tool-permission) |
+| **Title** | Failed `build-pull-request` opens a plan issue; `/approve-plan` or `/tweak-plan` starts apply on an ephemeral Agent Sandbox |
+| **Context** | Not-green validation needs an agent fix loop that scales on Agent Sandbox, but implementation must not run until a human gates the plan on the failure issue. Tekton must not park waiting for that person. |
+| **Decision** | (1) On not-green measured validation for a **non-adapt** MR, `report-validation` writes a failure bundle and **asynchronously** creates PipelineRun `adapt-plan` with `mode=plan`; parent ends **Failed**. (2) Each run creates its own `Sandbox/adapt-…` in `sdlc-{guid}`. (3) `MODE=plan` only creates/updates the GitLab issue (Proposal + Tasks + how to comment); it does **not** implement or open a fix MR. (4) Human gate = issue comment `/approve-plan` or `/tweak-plan …` → EventListener `adapt-plan-issue-note` starts another PipelineRun with `mode=apply|tweak` + `issue-iid`. (5) Apply/tweak implements under `src/main/`, `src/test/`, `REMEDIATION.md`, opens fix MR (`Closes #iid`). (6) Never edit `pom.xml`. (7) Delete the ephemeral Sandbox when the runner exits. (8) Second failure on an adapt fix branch → [ADR-072](#adr-072--dev-spaces-on-adapt-plan-re-failure). |
+| **Consequences** | Plan and apply are separate Sandbox sessions. Requires issue Note Hook + EL, Pipeline params `mode`/`issue-iid`/`comment-body`, and an image with the gated runner. E2E: `qa-automation/test-adapt-plan-flow.sh`. Spec: [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/). |
+| **Relates** | [ADR-069](#adr-069--tekton-runs-are-the-remediation-control-plane), [ADR-067](#adr-067--use-the-red-hat-build-of-agent-sandbox), [ADR-072](#adr-072--dev-spaces-on-adapt-plan-re-failure), [PIPELINE-FLOW.md](PIPELINE-FLOW.md) |
 
 ---
 
@@ -782,13 +782,27 @@ Copy and fill for each new decision:
 | **Consequences** | Existing clusters may still have `aap` / `automation-orchestrator` namespaces until manually cleaned. AgnosticV must stop injecting AO/AAP helm values. Flow of record: [PIPELINE-FLOW.md](PIPELINE-FLOW.md). |
 | **Relates** | [ADR-069](#adr-069--tekton-runs-are-the-remediation-control-plane) |
 
+---
+
+## ADR-072 — Dev Spaces on adapt-plan re-failure
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-02 |
+| **Title** | When an adapt-plan fix MR fails CI again, open a tenant Dev Spaces workspace and comment the link |
+| **Context** | After `/approve-plan` or `/tweak-plan`, the agent may still leave tests red. Looping more autonomous apply runs is the wrong next step for a demo failure scenario — a human needs an IDE. |
+| **Decision** | (1) Install OpenShift Dev Spaces (CodeReady) cluster-wide via OLM Subscription + `CheCluster` (`automation/gitops/cluster/devspaces`, infra Application). (2) Each tenant gets namespace `devspaces-{guid}` and RBAC so the `pipeline` SA can create `DevWorkspace` CRs. (3) When `report-validation` fails on a branch `lightwell/adapt-*`, create a DevWorkspace for that repo/revision and comment a factory URL (and workspace name) on the linked issue (`Closes #N`) or the MR. (4) Do **not** start another `mode=plan` adapt-plan run for that branch. |
+| **Consequences** | Depends on Dev Spaces / DevWorkspace operators becoming Ready before the second failure. Factory base URL defaults to `https://devspaces.{deployer.domain}`; override via `sdlc.adaptPlan.devspaces.factoryBaseUrl` if the CheCluster Route differs. |
+| **Relates** | [ADR-070](#adr-070--build-pull-request-failure-adapt-plan-junction), [PIPELINE-FLOW.md](PIPELINE-FLOW.md) |
+
 ## Mapping to HANDOFF.md
 
 | Handoff theme | ADR |
 |---------------|-----|
 | Tekton remediation control plane | ADR-069 |
-| build-pull-request failure → adapt-plan | ADR-070 |
+| build-pull-request failure → adapt-plan (comment gate) | ADR-070 |
 | Remove AO/AAP from project | ADR-071 |
+| Dev Spaces on adapt re-failure | ADR-072 |
 | No Lightwell credentials / inject later | ADR-001 |
 | Dashboard off by default | ADR-002 |
 | EDA JTs per org | ADR-003 |

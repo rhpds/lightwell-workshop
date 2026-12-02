@@ -8,8 +8,9 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
+Last updated: 2026-12-02 (ADR-070 comment gate `/approve-plan`|`/tweak-plan`; ADR-072 Dev Spaces on re-fail)
 Last updated: 2026-12-02 (AO/AAP removed from charts; helper renamed remediation-helper; Tekton-only)
-Last updated: 2026-12-02 (ADR-070 autonomous adapt-plan — ephemeral Agent Sandbox per failure, no accept gate)
+Last updated: 2026-12-02 (ADR-070 adapt-plan ephemeral Agent Sandbox)
 Last updated: 2026-11-24 (Tekton remediation control plane, tenant `6wprg`)
 Last updated: 2026-11-19 (Module 3 procedural restructure; Antora build verified, screenshots re-shot, live-tenant verification outstanding)
 
@@ -24,23 +25,26 @@ Last updated: 2026-11-19 (Module 3 procedural restructure; Antora build verified
 | Acme deployment manifests | `redhat-ads-tech/acme-deployment` — Helm chart for Argo CD app-of-apps |
 | Tekton remediation operator helper + docs | this repo — [`remediation-helper/`](remediation-helper/) (scripts + [`docs/`](remediation-helper/docs/)) |
 | Tekton remediation pipeline stages | this repo — [`PIPELINE-FLOW.md`](PIPELINE-FLOW.md) (intake ≠ app; three pipelines) |
-| PR failure adapt-plan (async ephemeral Sandbox → issue + fix MR) | OpenSpec [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/) · [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction) · E2E `qa-automation/test-adapt-plan-flow.sh` · agent/runner in `rhpds/lw-sdlc-opencode` |
+| PR failure adapt-plan (plan → `/approve-plan`|`/tweak-plan` → apply; Dev Spaces on re-fail) | OpenSpec [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/) · [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction) · [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure) · E2E `qa-automation/test-adapt-plan-flow.sh` · agent/runner in `rhpds/lw-sdlc-opencode` |
 
 ## Recently done
 
-- **Autonomous adapt-plan on ephemeral Agent Sandbox (2 Dec, ADR-070).**
-  Not-green `build-pull-request` writes a failure bundle and fire-and-forgets
-  PipelineRun `adapt-plan`. Each run creates its own `Sandbox/adapt-*` (Red Hat
-  Agent Sandbox) — not shared `Sandbox/opencode` — runs issue+plan+fix MR with
-  **no** accept gate, then deletes the Sandbox. Chart:
-  `templates/build/adapt-plan-pipeline.yaml` + `sdlc.adaptPlan`. Acme PaC:
-  `build-namespace` + async kickoff. E2E reporter:
-  `qa-automation/test-adapt-plan-flow.sh <guid>`. Image on cluster:
-  `sdlc-opencode:sha-9b9cd92` (Git `rhpds/lw-sdlc-opencode@9b9cd92`). Proven on
-  `2tj57`: ephemeral Sandbox kickoff/cleanup + autonomous `adapt-plan` created
-  GitLab issue !1 (`lightwell-adapt-plan`). Still need: push Acme `.tekton`
-  kickoff to the three app remotes; prove fix-MR on a real not-green PR (clone
-  must use tenant `$GITLAB_URL`, not gitlab.com).
+- **Comment-gated adapt-plan + Dev Spaces re-fail (2 Dec, ADR-070/072).**
+  First not-green run kicks `adapt-plan` with `mode=plan` (issue only).
+  GitLab issue Note Hook → EventListener `adapt-plan-issue-note` starts
+  `mode=apply` (`/approve-plan`) or `mode=tweak` (`/tweak-plan …`).
+  Adapt fix branch still red → DevWorkspace in `devspaces-{guid}` + factory
+  URL comment (no new plan). Cluster: `automation/gitops/cluster/devspaces`
+  (operator + CheCluster). Tenant: issue EL, note webhook on seed, DevSpaces
+  ns/RBAC. Acme PaC updated in sibling repos (push remotes still needed).
+  Rebuild/push `lw-sdlc-opencode` for gated runner/agent before live prove.
+  → [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction)
+  → [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure)
+
+- **Ephemeral Agent Sandbox adapt-plan (2 Dec).** Parallel `Sandbox/adapt-*`
+  sessions (not shared `Sandbox/opencode`). Proven on `2tj57` for issue
+  creation (`lightwell-adapt-plan`). Image pin was `sdlc-opencode:sha-9b9cd92`
+  before the comment-gate image rebuild.
   → [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction)
 
 - **Tekton is the remediation control plane (24 Nov, tenant `6wprg`).**
@@ -548,12 +552,15 @@ Orchestrator → MR Verifier, ~90s from trigger to MR.
 
 ## Next up
 
-00aj. **Ship adapt-plan to a live tenant.** Rebuild/push `lw-sdlc-opencode`
-   (includes `scripts/adapt-plan-autonomous.sh` + agent), bump
-   `sdlc.opencodeImageTag` if needed, sync `bootstrap-tenant` (adapt-plan
-   Pipeline + RBAC), push Acme `.tekton` kickoff to the three app remotes,
-   then `./qa-automation/test-adapt-plan-flow.sh <guid>` (use `--skip-gitlab`
-   for infra-only). → [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction)
+00aj. **Ship gated adapt-plan + Dev Spaces.** Rebuild/push `lw-sdlc-opencode`
+   (gated `adapt-plan-autonomous.sh` + agent/skill), bump
+   `sdlc.opencodeImageTag`, sync infra (`devspaces` Application) + tenant
+   (Pipeline params, issue EL, DevSpaces ns, note webhooks), push Acme
+   `.tekton` to the three remotes, then
+   `./qa-automation/test-adapt-plan-flow.sh <guid>` (plan issue only; prove
+   `/approve-plan` and re-fail Dev Spaces link separately).
+   → [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction)
+   → [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure)
 
 00ai. **Deploy fires before Merged (deferred 10 Nov, `f6rc7`).** Not a
    Merged bug — Deploy is decoupled (bridge POSTs on any Argo

@@ -1,0 +1,166 @@
+{{- if and .Values.build.enabled .Values.sdlc.enabled (.Values.sdlc.adaptPlan.enabled | default true) }}
+# GitLab issue Note Hook → adapt-plan apply|tweak after /approve-plan or /tweak-plan.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: adapt-plan-el
+  namespace: build-{{ .Values.guid }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: adapt-plan-el
+  namespace: build-{{ .Values.guid }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: tekton-triggers-eventlistener-roles
+subjects:
+  - kind: ServiceAccount
+    name: adapt-plan-el
+    namespace: build-{{ .Values.guid }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: adapt-plan-el-{{ .Values.guid }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: tekton-triggers-eventlistener-clusterroles
+subjects:
+  - kind: ServiceAccount
+    name: adapt-plan-el
+    namespace: build-{{ .Values.guid }}
+---
+apiVersion: triggers.tekton.dev/v1beta1
+kind: TriggerBinding
+metadata:
+  name: adapt-plan-issue-note
+  namespace: build-{{ .Values.guid }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  params:
+    - name: project-path
+      value: $(body.project.path_with_namespace)
+    - name: issue-iid
+      value: $(body.issue.iid)
+    - name: note-body
+      value: $(body.object_attributes.note)
+    - name: mode
+      value: $(extensions.mode)
+    - name: run-id
+      value: $(extensions.runId)
+    - name: bundle-json
+      value: $(extensions.bundleJson)
+---
+apiVersion: triggers.tekton.dev/v1beta1
+kind: TriggerTemplate
+metadata:
+  name: adapt-plan-issue-note
+  namespace: build-{{ .Values.guid }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  params:
+    - name: project-path
+    - name: issue-iid
+    - name: note-body
+    - name: mode
+    - name: run-id
+    - name: bundle-json
+  resourcetemplates:
+    - apiVersion: tekton.dev/v1
+      kind: PipelineRun
+      metadata:
+        generateName: adapt-$(tt.params.mode)-
+        namespace: build-{{ .Values.guid }}
+        labels:
+          app: adapt-plan
+          lightwell.flow: adapt-plan
+          lightwell.adapt-mode: $(tt.params.mode)
+      spec:
+        pipelineRef:
+          name: adapt-plan
+        taskRunTemplate:
+          serviceAccountName: pipeline
+        params:
+          - name: bundle-json
+            value: $(tt.params.bundle-json)
+          - name: run-id
+            value: $(tt.params.run-id)
+          - name: mode
+            value: $(tt.params.mode)
+          - name: issue-iid
+            value: $(tt.params.issue-iid)
+          - name: comment-body
+            value: $(tt.params.note-body)
+---
+apiVersion: triggers.tekton.dev/v1beta1
+kind: EventListener
+metadata:
+  name: adapt-plan-issue-note
+  namespace: build-{{ .Values.guid }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  serviceAccountName: adapt-plan-el
+  triggers:
+    - name: approve-or-tweak
+      interceptors:
+        - ref:
+            name: cel
+          params:
+            - name: filter
+              value: >
+                body.object_kind == 'note'
+                && body.object_attributes.noteable_type == 'Issue'
+                && (body.object_attributes.note.startsWith('/approve-plan')
+                    || body.object_attributes.note.startsWith('/tweak-plan'))
+            - name: overlays
+              value:
+                - key: mode
+                  expression: >
+                    body.object_attributes.note.startsWith('/tweak-plan') ? 'tweak' : 'apply'
+                - key: runId
+                  expression: >
+                    'i' + string(body.issue.iid) + '-' +
+                    (body.object_attributes.note.startsWith('/tweak-plan') ? 'tweak' : 'apply') + '-' +
+                    string(body.object_attributes.id)
+                - key: bundleJson
+                  expression: >
+                    '{"project_path":"' + body.project.path_with_namespace +
+                    '","mr_iid":0,"issue_iid":' + string(body.issue.iid) +
+                    ',"pipeline_run":"issue-note","failing":[],"results":{},"marker":"lightwell-adapt:' +
+                    body.project.path_with_namespace + ':issue:' + string(body.issue.iid) +
+                    '","generated_at":"' + string(body.object_attributes.created_at) + '"}'
+      bindings:
+        - ref: adapt-plan-issue-note
+      template:
+        ref: adapt-plan-issue-note
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: adapt-plan-issue-note
+  namespace: build-{{ .Values.guid }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  host: adapt-plan-note-{{ .Values.guid }}.{{ .Values.deployer.domain }}
+  to:
+    kind: Service
+    name: el-adapt-plan-issue-note
+  port:
+    targetPort: http-listener
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+{{- end }}

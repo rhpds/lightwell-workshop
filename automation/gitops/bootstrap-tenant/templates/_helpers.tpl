@@ -74,6 +74,18 @@ remediation fired nothing and the whole agentic path had no entry point.
 {{- .Values.sdlc.namespace | default (printf "sdlc-%s" .Values.guid) -}}
 {{- end -}}
 
+{{- define "bootstrap-tenant.devspacesNamespace" -}}
+{{- .Values.sdlc.adaptPlan.devspaces.namespace | default (printf "devspaces-%s" .Values.guid) -}}
+{{- end -}}
+
+{{- define "bootstrap-tenant.adaptPlanNoteWebhookUrl" -}}
+{{- printf "https://adapt-plan-note-%s.%s" .Values.guid .Values.deployer.domain -}}
+{{- end -}}
+
+{{- define "bootstrap-tenant.devspacesFactoryBase" -}}
+{{- .Values.sdlc.adaptPlan.devspaces.factoryBaseUrl | default (printf "https://devspaces.%s" .Values.deployer.domain) -}}
+{{- end -}}
+
 {{- define "bootstrap-tenant.aapControllerUrl" -}}
 {{- end -}}
 

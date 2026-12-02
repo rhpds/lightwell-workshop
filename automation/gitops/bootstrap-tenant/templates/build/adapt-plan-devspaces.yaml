@@ -1,0 +1,56 @@
+{{- if and .Values.build.enabled .Values.sdlc.enabled (.Values.sdlc.adaptPlan.enabled | default true) (.Values.sdlc.adaptPlan.devspaces.enabled | default true) }}
+# Per-tenant Dev Spaces workspace namespace for adapt-plan second-failure escalation.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ include "bootstrap-tenant.devspacesNamespace" . }}
+  labels:
+    app.kubernetes.io/part-of: lightwell-adapt-plan
+    lightwell.guid: {{ .Values.guid | quote }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: adapt-plan-devspaces
+  namespace: build-{{ .Values.guid }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+data:
+  DEVSPACES_NS: {{ include "bootstrap-tenant.devspacesNamespace" . | quote }}
+  FACTORY_BASE: {{ include "bootstrap-tenant.devspacesFactoryBase" . | quote }}
+  GUID: {{ .Values.guid | quote }}
+---
+# Pipeline SA creates DevWorkspace CRs when an adapt fix MR fails CI again.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: pipeline-adapt-devspaces-{{ .Values.guid }}
+  namespace: {{ include "bootstrap-tenant.devspacesNamespace" . }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+rules:
+  - apiGroups: ["workspace.devfile.io"]
+    resources: ["devworkspaces", "devworkspacetemplates"]
+    verbs: ["get", "list", "create", "update", "patch", "delete", "watch"]
+  - apiGroups: [""]
+    resources: ["pods", "services", "secrets", "configmaps", "persistentvolumeclaims"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: pipeline-adapt-devspaces-{{ .Values.guid }}
+  namespace: {{ include "bootstrap-tenant.devspacesNamespace" . }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: pipeline-adapt-devspaces-{{ .Values.guid }}
+subjects:
+  - kind: ServiceAccount
+    name: pipeline
+    namespace: build-{{ .Values.guid }}
+{{- end }}
