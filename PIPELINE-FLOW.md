@@ -7,11 +7,12 @@ triggers. They share namespace `build-{guid}`.
 Related: [HANDOFF.md](HANDOFF.md),
 [ADR-069](ADR.md#adr-069--tekton-runs-are-the-remediation-control-plane),
 [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction),
+[ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure),
 [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/),
-tenant chart [`automation/gitops/bootstrap-tenant/templates/intake/`](automation/gitops/bootstrap-tenant/templates/intake/).
+tenant chart [`automation/gitops/bootstrap-tenant/`](automation/gitops/bootstrap-tenant/).
 
 **Automation Orchestrator is not on this path.** With Tekton drive, remediation
-is Nexus → intake → Renovate → PaC → (optional adapt-plan) → merge → push → Argo.
+is Nexus → intake → Renovate → PaC → (optional adapt-plan gate) → merge → push → Argo.
 
 ---
 
@@ -38,9 +39,11 @@ flowchart TD
   B --> C[Renovate opens MR]
   C --> D[2. build-pull-request]
   D -->|green| E[Person merges]
-  D -->|not green| F[adapt-plan plan<br/>then /approve|/tweak]
-  F --> G[Fix MR]
+  D -->|not green<br/>non-adapt branch| F[adapt-plan mode=plan<br/>GitLab issue]
+  F --> Hgate{issue comment}
+  Hgate -->|/approve-plan<br/>or /tweak-plan| G[adapt-plan apply/tweak<br/>fix MR]
   G --> D
+  D -->|not green<br/>lightwell/adapt-*| DS[Dev Spaces workspace<br/>+ comment link]
   E --> H[3. build-push-to-main]
   H --> I[Argo CD deploys<br/>acme-apps-guid]
 ```
@@ -48,7 +51,8 @@ flowchart TD
 | Pipeline | Trigger | Author of the change |
 |----------|---------|----------------------|
 | `lightwell-intake` | Nexus webhook → Route/EL `lightwell-intake-{guid}` | none (orchestration only) |
-| `build-pull-request` | GitLab MR event (Pipelines as Code) | Renovate (+ adapt-plan plan → approve/tweak → fix MR; Dev Spaces on re-fail) |
+| `build-pull-request` | GitLab MR event (Pipelines as Code) | Renovate; adapt-plan fix MR after approve/tweak |
+| `adapt-plan` | Fire-and-forget from `report-validation`, or issue Note Hook | OpenCode agent (apply/tweak only) |
 | `build-push-to-main` | GitLab push to `main` (Pipelines as Code) | merge commit |
 
 Path 1 (`report-generator-app`, `remediation_owner=renovate`): intake skips
@@ -136,30 +140,60 @@ flowchart TD
 
 ### Failure junction — `adapt-plan` (ADR-070, ADR-072)
 
-When measured validation is **not** green. `build-pull-request` still ends
-**Failed** (merge stays blocked). First failure opens a **plan-only** issue.
-Implementation waits for `/approve-plan` or `/tweak-plan` on that issue.
-A second failure on an adapt fix branch opens Dev Spaces instead of re-planning.
+When measured validation is **not** green, `build-pull-request` still ends
+**Failed** (merge stays blocked). What happens next depends on the branch.
+
+| Case | Branch | Action |
+|------|--------|--------|
+| First failure | not `lightwell/adapt-*` | Async `adapt-plan` with `mode=plan` → GitLab issue only |
+| Human gate | (same issue) | Comment `/approve-plan` or `/tweak-plan …` → `mode=apply` / `mode=tweak` |
+| Re-failure | `lightwell/adapt-*` | Create DevWorkspace + comment factory URL; **no** new plan run |
 
 ```mermaid
 flowchart TD
   RV[report-validation<br/>not green] --> BR{branch lightwell/adapt-*?}
   BR -->|no — first failure| B[Write failure bundle]
   B --> K[PipelineRun adapt-plan<br/>mode=plan]
-  K --> F[build-pull-request Failed]
-  K --> SB[Sandbox/adapt-*]
-  SB --> I[GitLab issue<br/>Proposal + Tasks]
-  I --> H{issue comment}
-  H -->|/approve-plan| AP[PipelineRun mode=apply]
-  H -->|/tweak-plan …| TW[PipelineRun mode=tweak]
-  AP --> X[Implement + fix MR<br/>Closes #issue]
-  TW --> X
-  X -.->|PaC on fix branch| RV2[build-pull-request again]
-  BR -->|yes — re-fail| DS[Create DevWorkspace<br/>in devspaces-guid]
-  DS --> L[Comment factory URL<br/>on issue / MR]
+  K --> F[build-pull-request Failed<br/>Merge blocked]
+  K --> SB[Sandbox/adapt-* in sdlc-guid]
+  SB --> I[Deterministic issue-create<br/>Proposal + Tasks + marker<br/>label lightwell-adapt-plan]
+  I --> NOTE[issue-note: how to<br/>/approve-plan or /tweak-plan]
+  NOTE --> H{GitLab issue<br/>Note Hook}
+  H -->|/approve-plan| AP[EL → PipelineRun<br/>mode=apply]
+  H -->|/tweak-plan …| TW[EL → PipelineRun<br/>mode=tweak]
+  AP --> AG[OpenCode adapt-plan agent]
+  TW --> AG
+  AG --> X[Implement src/main, src/test,<br/>REMEDIATION.md — never pom.xml]
+  X --> V{mvn verify<br/>green?}
+  V -->|yes| FIX[Fix MR Closes #issue<br/>label lightwell-adapt-applied]
+  V -->|no after rounds| FIND[issue-note findings]
+  FIX -.->|PaC on fix branch| RV2[build-pull-request again]
+  BR -->|yes — re-fail| DS[DevWorkspace in<br/>devspaces-guid]
+  DS --> L[Comment Dev Spaces<br/>factory URL on issue / MR]
 ```
 
-E2E reporter: `qa-automation/test-adapt-plan-flow.sh <guid>` (plan mode).  
+#### Modes (`Pipeline/adapt-plan` params)
+
+| `mode` | How it starts | What runs |
+|--------|---------------|-----------|
+| `plan` | `report-validation` kickoff | Runner creates/updates the issue via `gitlab_api.py` (**no LLM**). Stops. |
+| `apply` | Issue comment `/approve-plan` → EventListener `adapt-plan-issue-note` | Ephemeral Sandbox + OpenCode agent implements the plan, opens fix MR |
+| `tweak` | Issue comment `/tweak-plan …` → same EL | Agent revises Proposal/Tasks from the comment, then implements |
+
+Params: `bundle-json`, `run-id`, `mode` (default `plan`), `issue-iid`, `comment-body`.
+
+#### Chart / cluster pieces
+
+| Piece | Where |
+|-------|--------|
+| Pipeline + RBAC | `bootstrap-tenant` → `templates/build/adapt-plan-pipeline.yaml` |
+| Issue Note Hook EL + Route | `templates/build/adapt-plan-issue-listener.yaml` → `adapt-plan-note-{guid}.{domain}` |
+| Tenant Dev Spaces ns + RBAC | `templates/build/adapt-plan-devspaces.yaml` → `devspaces-{guid}` |
+| Note webhooks on seed apps | `templates/gitlab/job-create.yaml` (`note_events`) |
+| Dev Spaces operator + CheCluster | `automation/gitops/cluster/devspaces` (infra Application) |
+| Runner / agent | `lw-sdlc-opencode` — `scripts/adapt-plan-autonomous.sh`, agent `adapt-plan` |
+
+E2E reporter: `qa-automation/test-adapt-plan-flow.sh <guid>` (defaults to `mode=plan`).  
 Spec: [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/).
 
 ---
@@ -204,7 +238,8 @@ reconciles; `wait-for-argo` is what tells the incident the rollout finished.
 |-------|--------------------|
 | `lightwell-intake` | PipelineRun Succeeded; SNOW parent open; **TPA** blast radius resolved; RenovateJob(s) for platform-owned (`remediation_owner=platform`) hits |
 | Renovate | MR(s) with dependency bump (and policy/risk text on Path 2) |
-| `build-pull-request` | Green: validation table filled; Merge enabled. Not green: async adapt-plan `mode=plan` (ADR-070); apply after `/approve-plan`/`/tweak-plan`; re-fail → Dev Spaces (ADR-072); Merge stays blocked |
+| `build-pull-request` | Green: validation table filled; Merge enabled. Not green on a bump MR: async `mode=plan` issue (ADR-070). Not green on `lightwell/adapt-*`: Dev Spaces link (ADR-072). Merge stays blocked |
+| Human gate | `/approve-plan` or `/tweak-plan …` on the plan issue → apply/tweak → fix MR (`Closes #iid`) |
 | Person merges | A human merges the bump MR (and the fix MR when the failure junction ran) |
 | `build-push-to-main` | Image in Nexus OCI; SBOM in TPA; promote commit on `acme-deployment`; Argo Healthy |
 | Close-out | Child/parent SNOW resolved when rollout is healthy; failed wait leaves child open with a comment |
@@ -220,7 +255,9 @@ reconciles; `wait-for-argo` is what tells the incident the rollout finished.
 | TPA (blast radius) | Queried by `lightwell-intake` (`TPA_URL` / OIDC); which app SBOMs contain the GAV |
 | MR / main CI | Same `build-{guid}` project; PaC PipelineRuns named from the app (`benefits-mgmt-app-*`, etc.) |
 | OpenCode (long-lived) | `Sandbox/opencode` in `sdlc-{guid}`; UI Route `opencode-ui-sdlc-{guid}` |
-| Adapt-plan (ADR-070) | PipelineRun `adapt-*` in `build-{guid}`; ephemeral `Sandbox/adapt-*` in `sdlc-{guid}` |
+| Adapt-plan plan/apply | PipelineRun `adapt-*` in `build-{guid}`; ephemeral `Sandbox/adapt-*` in `sdlc-{guid}` |
+| Adapt-plan comment gate | Route `adapt-plan-note-{guid}`; EventListener `adapt-plan-issue-note`; GitLab issue notes |
+| Dev Spaces (ADR-072) | CheCluster in `openshift-devspaces`; tenant workspaces in `devspaces-{guid}`; factory host `devspaces.{domain}` |
 | Deploy | Argo CD Application `acme-apps-{guid}` |
 | Incidents | ServiceNow mock Route `snow-mock-snow-{guid}` |
 
