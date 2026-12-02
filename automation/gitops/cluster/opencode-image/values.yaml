@@ -3,8 +3,8 @@ opencodeImage:
   namespace: lightwell-images
   name: sdlc-opencode
   gitUrl: https://github.com/rhpds/lw-sdlc-opencode.git
-  gitRef: "bdc00b6"
-  tag: sha-bdc00b6
+  gitRef: "01d62ed"
+  tag: sha-01d62ed
   dockerfilePath: container/Dockerfile
   contextDir: ""
 
