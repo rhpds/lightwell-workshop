@@ -227,7 +227,7 @@ sdlc:
   opencodeImage: ""
   opencodeImageNamespace: lightwell-images
   opencodeImageName: sdlc-opencode
-  opencodeImageTag: sha-7971cad
+  opencodeImageTag: sha-9b9cd92
   opencodeImagePullPolicy: IfNotPresent
   opencodeBaseUrl: "" # default http://opencode.{sdlc.ns}.svc:4096
   # OpenCode tool permission: ask | allow | deny, or a per-tool map.
@@ -236,6 +236,11 @@ sdlc:
   opencodePermission: allow
   opencodeServerUsername: opencode
   opencodeServerPassword: "" # default tenant password if empty
+  # Ephemeral Agent Sandbox per build-pull-request failure (ADR-070).
+  # Each run is independent — no shared serve queue, no human plan accept.
+  adaptPlan:
+    enabled: true
+    timeoutSec: 1800
   # Automation Orchestrator — overall flow controller after Nexus→EDA filter.
   # Install AO on the shared AAP platform (bootstrap-infra); wire webhook paths + SA here.
   # https://docs.redhat.com/en/documentation/automation_orchestrator/2026.8/

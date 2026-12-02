@@ -757,11 +757,25 @@ Copy and fill for each new decision:
 
 ---
 
+## ADR-070 — build-pull-request failure adapt-plan junction
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-02 |
+| **Title** | Failed `build-pull-request` kicks off an autonomous ephemeral Agent Sandbox adapt-plan session (issue + fix MR, no accept gate) |
+| **Context** | Not-green validation only failed the PipelineRun. Incompatible bumps need an agent fix loop. The long-lived `Sandbox/opencode` serializes work; a human plan-accept gate added latency. Sessions must scale independently on the Red Hat Agent Sandbox operator. |
+| **Decision** | (1) On not-green measured validation, `report-validation` writes a failure bundle and **asynchronously** creates PipelineRun `adapt-plan` in `build-{guid}`; the parent still ends **Failed** so merge stays blocked. (2) Each adapt-plan run creates its own `Sandbox/adapt-…` in `sdlc-{guid}` (not `Sandbox/opencode`) so sessions run in parallel. (3) The Sandbox runs `scripts/adapt-plan-autonomous.sh`: one OpenCode session with agent `adapt-plan` creates/updates the GitLab issue (Proposal + Tasks), implements under `src/main/`, `src/test/`, `REMEDIATION.md`, and opens a fix MR (`Closes #iid`) **without** waiting for `lightwell-plan-accepted`. (4) Labels `lightwell-adapt-plan` / `lightwell-adapt-applied` are audit only. (5) Never edit `pom.xml`. (6) Delete the ephemeral Sandbox when the runner exits. |
+| **Consequences** | Parallel failures do not queue on `opencode serve`. Requires adapt-plan Pipeline + RBAC in `bootstrap-tenant`, an image that includes the autonomous runner, and PaC `build-namespace`. Two MRs (bump + fix) until merge choreography is automated. E2E: `qa-automation/test-adapt-plan-flow.sh`. Spec: [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/). |
+| **Relates** | [ADR-069](#adr-069--tekton-runs-are-the-remediation-control-plane), [ADR-067](#adr-067--use-the-red-hat-build-of-agent-sandbox), [PIPELINE-FLOW.md](PIPELINE-FLOW.md), [ADR-004](#adr-004--unattended-opencode-tool-permission) |
+
+---
+
 ## Mapping to HANDOFF.md
 
 | Handoff theme | ADR |
 |---------------|-----|
 | Tekton remediation control plane | ADR-069 |
+| build-pull-request failure → adapt-plan | ADR-070 |
 | No Lightwell credentials / inject later | ADR-001 |
 | Dashboard off by default | ADR-002 |
 | EDA JTs per org | ADR-003 |

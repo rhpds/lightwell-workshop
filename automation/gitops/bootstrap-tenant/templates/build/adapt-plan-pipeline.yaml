@@ -1,0 +1,244 @@
+{{- if and .Values.build.enabled .Values.sdlc.enabled (.Values.sdlc.adaptPlan.enabled | default true) }}
+{{- if .Values.sdlc.llm.model }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: adapt-plan-opencode-config
+  namespace: {{ include "bootstrap-tenant.sdlcNamespace" . }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+data:
+  OPENCODE_CONFIG_CONTENT: {{ dict "model" (printf "litellm/%s" .Values.sdlc.llm.model) "permission" .Values.sdlc.opencodePermission "provider" (dict "litellm" (dict "npm" "@ai-sdk/openai-compatible" "name" "LiteLLM" "options" (dict "baseURL" .Values.sdlc.llm.baseUrl "apiKey" "{env:OPENAI_API_KEY}") "models" (dict .Values.sdlc.llm.model (dict "name" .Values.sdlc.llm.model)))) | toJson | quote }}
+---
+{{- end }}
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: adapt-plan
+  namespace: build-{{ .Values.guid }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+    lightwell.io/flow: adapt-plan-autonomous
+spec:
+  description: >
+    Ephemeral Agent Sandbox session per failure. Autonomous issue+plan+fix MR.
+    Parallel runs do not share Sandbox/opencode.
+  params:
+    - name: bundle-json
+      type: string
+      description: Failure bundle JSON
+    - name: run-id
+      type: string
+      description: Unique suffix for Sandbox / branch naming
+  tasks:
+    - name: run-sandbox-session
+      params:
+        - name: bundle-json
+          value: $(params.bundle-json)
+        - name: run-id
+          value: $(params.run-id)
+      taskSpec:
+        params:
+          - name: bundle-json
+          - name: run-id
+        steps:
+          - name: ephemeral-sandbox
+            image: {{ .Values.cliImage | quote }}
+            env:
+              - name: SDLC_NS
+                value: {{ include "bootstrap-tenant.sdlcNamespace" . | quote }}
+              - name: OPENCODE_IMAGE
+                value: {{ include "bootstrap-tenant.opencodeImage" . | quote }}
+              - name: OPENCODE_SA
+                value: opencode
+              - name: TIMEOUT_SEC
+                value: {{ .Values.sdlc.adaptPlan.timeoutSec | default 1800 | quote }}
+              - name: BUNDLE_JSON
+                value: $(params.bundle-json)
+              - name: RUN_ID
+                value: $(params.run-id)
+              - name: GUID
+                value: {{ .Values.guid | quote }}
+            script: |
+              #!/usr/bin/env bash
+              set -euo pipefail
+              RAW="adapt-${RUN_ID}"
+              NAME=$(echo "$RAW" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g' | cut -c1-63 | sed 's/-$//')
+              LLM_SECRET={{ include "bootstrap-tenant.opencodeLlmSecretName" . | quote }}
+              echo "STAGE kickoff: Creating Sandbox/${NAME} in ${SDLC_NS}"
+
+              oc create secret generic "adapt-bundle-${NAME}" -n "${SDLC_NS}" \
+                --from-literal=lightwell-failure-bundle.json="${BUNDLE_JSON}" \
+                --dry-run=client -o yaml | oc apply -f -
+
+              # Heredoc body is column-0 relative; Helm already strips the common
+              # script indent, so do not sed-strip further (that breaks nested YAML).
+              cat <<EOF | oc apply -f -
+              apiVersion: agents.x-k8s.io/v1beta1
+              kind: Sandbox
+              metadata:
+                name: ${NAME}
+                namespace: ${SDLC_NS}
+                labels:
+                  app: adapt-plan
+                  lightwell.guid: "${GUID}"
+                  lightwell.adapt-run: "${RUN_ID}"
+              spec:
+                operatingMode: Running
+                podTemplate:
+                  metadata:
+                    labels:
+                      app: adapt-plan
+                      lightwell.adapt-run: "${RUN_ID}"
+                  spec:
+                    serviceAccountName: ${OPENCODE_SA}
+                    restartPolicy: Never
+                    securityContext:
+                      runAsNonRoot: true
+                    volumes:
+                      - name: tmp-home
+                        emptyDir: {}
+                      - name: bundle
+                        secret:
+                          secretName: adapt-bundle-${NAME}
+                    containers:
+                      - name: adapt-plan
+                        image: ${OPENCODE_IMAGE}
+                        imagePullPolicy: IfNotPresent
+                        command: ["/bin/sh", "/app/scripts/adapt-plan-autonomous.sh"]
+                        env:
+                          - name: HOME
+                            value: /tmp
+                          - name: XDG_DATA_HOME
+                            value: /tmp
+                          - name: FAILURE_BUNDLE_PATH
+                            value: /workspace/lightwell-failure-bundle.json
+                          - name: ADAPT_PLAN_TIMEOUT_SEC
+                            value: "${TIMEOUT_SEC}"
+                          - name: LIGHTWELL_GUID
+                            value: "${GUID}"
+                          - name: OPENAI_API_KEY
+                            valueFrom:
+                              secretKeyRef:
+                                name: ${LLM_SECRET}
+                                key: api_key
+                                optional: true
+                          - name: GITLAB_URL
+                            valueFrom:
+                              secretKeyRef:
+                                name: gitlab-credentials
+                                key: url
+                          - name: GITLAB_PAT
+                            valueFrom:
+                              secretKeyRef:
+                                name: gitlab-root-pat
+                                key: token
+                          - name: GITLAB_TOKEN
+                            valueFrom:
+                              secretKeyRef:
+                                name: gitlab-root-pat
+                                key: token
+                          - name: OPENCODE_CONFIG_CONTENT
+                            valueFrom:
+                              configMapKeyRef:
+                                name: adapt-plan-opencode-config
+                                key: OPENCODE_CONFIG_CONTENT
+                                optional: true
+                        volumeMounts:
+                          - name: tmp-home
+                            mountPath: /tmp
+                          - name: bundle
+                            mountPath: /workspace
+                            readOnly: true
+              EOF
+
+              echo "STAGE sandbox: Waiting for Sandbox pod..."
+              DEADLINE=$(( $(date +%s) + TIMEOUT_SEC + 120 ))
+              POD=""
+              PHASE=""
+              while [ "$(date +%s)" -lt "$DEADLINE" ]; do
+                POD=$(oc get pods -n "${SDLC_NS}" -l "lightwell.adapt-run=${RUN_ID}" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
+                if [ -n "$POD" ]; then
+                  PHASE=$(oc get pod "$POD" -n "${SDLC_NS}" -o jsonpath='{.status.phase}' 2>/dev/null || true)
+                  echo "pod=${POD} phase=${PHASE}"
+                  if [ "$PHASE" = "Succeeded" ] || [ "$PHASE" = "Failed" ]; then
+                    oc logs "$POD" -n "${SDLC_NS}" -c adapt-plan || true
+                    break
+                  fi
+                fi
+                sleep 5
+              done
+              cleanup() {
+                echo "STAGE cleanup: deleting Sandbox/${NAME}"
+                oc delete sandbox "$NAME" -n "${SDLC_NS}" --ignore-not-found
+                oc delete secret "adapt-bundle-${NAME}" -n "${SDLC_NS}" --ignore-not-found
+              }
+              if [ -z "$POD" ] || [ "$PHASE" != "Succeeded" ]; then
+                echo "ERROR: adapt-plan Sandbox did not succeed (phase=${PHASE:-none})" >&2
+                oc get sandbox "$NAME" -n "${SDLC_NS}" -o yaml || true
+                cleanup
+                exit 1
+              fi
+              cleanup
+              echo "STAGE complete: adapt-plan session succeeded"
+---
+# Pipeline SA can manage ephemeral adapt-plan Sandboxes in the SDLC namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: pipeline-adapt-plan-{{ .Values.guid }}
+  namespace: {{ include "bootstrap-tenant.sdlcNamespace" . }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+rules:
+  - apiGroups: ["agents.x-k8s.io"]
+    resources: ["sandboxes"]
+    verbs: ["get", "list", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "secrets", "configmaps"]
+    verbs: ["get", "list", "create", "update", "patch", "delete", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: pipeline-adapt-plan-{{ .Values.guid }}
+  namespace: {{ include "bootstrap-tenant.sdlcNamespace" . }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: pipeline-adapt-plan-{{ .Values.guid }}
+subjects:
+  - kind: ServiceAccount
+    name: pipeline
+    namespace: build-{{ .Values.guid }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: pipeline-adapt-plan-self-{{ .Values.guid }}
+  namespace: build-{{ .Values.guid }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+rules:
+  - apiGroups: ["tekton.dev"]
+    resources: ["pipelineruns", "taskruns", "pipelines"]
+    verbs: ["get", "list", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: pipeline-adapt-plan-self-{{ .Values.guid }}
+  namespace: build-{{ .Values.guid }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: pipeline-adapt-plan-self-{{ .Values.guid }}
+subjects:
+  - kind: ServiceAccount
+    name: pipeline
+    namespace: build-{{ .Values.guid }}
+{{- end }}
