@@ -8,11 +8,30 @@ Related: [HANDOFF.md](HANDOFF.md),
 [ADR-069](ADR.md#adr-069--tekton-runs-are-the-remediation-control-plane),
 [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction),
 [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure),
+[ADR-073](ADR.md#adr-073--wire-transfer-orgjson-adapt-plan-junction-fixture),
 [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/),
 tenant chart [`automation/gitops/bootstrap-tenant/`](automation/gitops/bootstrap-tenant/).
 
 **Automation Orchestrator is not on this path.** With Tekton drive, remediation
 is Nexus → intake → Renovate → PaC → (optional adapt-plan gate) → merge → push → Argo.
+
+Lab walkthrough after a Nexus publish:
+[Student path after Nexus remediation trigger](#student-path-after-nexus-remediation-trigger).
+
+## Contents
+
+1. [Intake is not an application](#intake-is-not-an-application)
+2. [End-to-end stages](#end-to-end-stages)
+3. [`lightwell-intake`](#1-lightwell-intake)
+4. [`build-pull-request`](#2-build-pull-request)
+   - [Green path](#green-path)
+   - [Validation table](#validation-table-written-by-report-validation)
+   - [Failure junction — adapt-plan](#failure-junction--adapt-plan-adr-070-adr-072-adr-073)
+5. [`build-push-to-main`](#3-build-push-to-main)
+6. [Outcomes by stage](#outcomes-by-stage)
+7. [Where to watch on cluster](#where-to-watch-on-cluster)
+8. [Operator entry (Path 2)](#operator-entry-path-2)
+9. [Student path after Nexus remediation trigger](#student-path-after-nexus-remediation-trigger)
 
 ---
 
@@ -138,7 +157,12 @@ flowchart TD
 | Regression scan | Yes |
 | License compliance | Yes |
 
-### Failure junction — `adapt-plan` (ADR-070, ADR-072)
+### Failure junction — `adapt-plan` (ADR-070, ADR-072, ADR-073)
+
+**Fixture (ADR-073):** `wire-transfer-svc` + `org.json:json:20220320` →
+Lightwell `20220320.0.0.rhlw-00003` (CVE-2022-45688 nesting hard-stop).
+`SwiftMessageParserIT` pathological depth fails after the Renovate bump;
+adapt-plan then changes `src/main` / `src/test` only.
 
 When measured validation is **not** green, `build-pull-request` still ends
 **Failed** (merge stays blocked). What happens next depends on the branch.
@@ -276,3 +300,51 @@ GUID=<guid> ./publish-remediation.sh <group:artifact:version> rhlw-XXXXX "<label
 That upload is what fires Nexus → `lightwell-intake`. Do not use
 `trigger-nexus-webhook.sh` for demos; it is testing-only when Nexus→webhook
 wiring is broken.
+
+Junction fixture publish (ADR-073):
+
+```bash
+GUID=<guid> ./publish-remediation.sh \
+  org.json:json:20220320 \
+  rhlw-00003 \
+  "org.json CVE-2022-45688 nesting depth"
+```
+
+Prefer the **real** Lightwell jar (`20220320.0.0.rhlw-00003` from the public
+demo repo) in `lightwell-remediated` so the pathological-depth IT fails. A
+restamped upstream jar will not exercise the nesting hard-stop.
+
+---
+
+## Student path after Nexus remediation trigger
+
+What a student does **after** a `.rhlw` artifact lands in Nexus and intake has
+started. Platform steps (0) are automatic; student steps start at (1).
+
+Fixture for the red path: [ADR-073](ADR.md#adr-073--wire-transfer-orgjson-adapt-plan-junction-fixture)
+(`wire-transfer-svc` + `org.json` nesting hard-stop). Benefits / clean bumps
+still take the green merge path and skip (4)–(7).
+
+| # | Who | Action |
+|---|-----|--------|
+| 0 | Platform | Nexus `component CREATED` → `lightwell-intake` Succeeded → SNOW parent + child → RenovateJob for platform-owned hits |
+| 1 | Student | Confirm intake in `build-{guid}` and open the Snow parent / `wire-transfer-svc` child |
+| 2 | Student | Wait for the Renovate MR on `acme-{guid}/wire-transfer-svc` (pom bump only; schedule can take a few minutes) |
+| 3 | Student | Watch `build-pull-request` go **red** — validation table shows failed integration tests (`SwiftMessageParserIT` pathological depth / nesting 512). Merge stays blocked |
+| 4 | Student | Open the adapt-plan GitLab issue (Proposal + Tasks, label `lightwell-adapt-plan`) |
+| 5 | Student | Comment **`/approve-plan`** on the issue (or `/tweak-plan …` to steer) |
+| 6 | Student | Wait for the fix MR (`Closes #…`, code/tests under `src/main` / `src/test` only — never `pom.xml`) and its PaC run |
+| 7 | Student | Review evidence: green validation table (or Dev Spaces factory link if the adapt branch fails again — ADR-072) |
+| 8 | Student | Merge the fix MR and the bump MR so `main` has both the dependency and the adaptations |
+| 9 | Student | Watch `build-push-to-main` → Argo `acme-apps-{guid}` Healthy → Snow child/parent resolve |
+
+### Where the student looks
+
+| Step | UI |
+|------|-----|
+| Intake / PaC / adapt-plan runs | OpenShift → Pipelines → project `build-{guid}` |
+| Incidents | Snow mock → `snow-mock-snow-{guid}` |
+| MRs and plan issue | GitLab → `acme-{guid}/wire-transfer-svc` |
+| Adapt apply/tweak Sandbox | `Sandbox/adapt-*` in `sdlc-{guid}` (ephemeral) |
+| Re-fail IDE | Dev Spaces factory URL commented on the issue / MR |
+| Deploy | Argo CD → `acme-apps-{guid}` |

@@ -22,3 +22,14 @@ GUID=<guid> ./publish-remediation.sh <group:artifact:version> rhlw-XXXXX "<label
 
 That upload is what fires Nexus → `lightwell-intake` (TPA blast radius →
 RenovateJob → PaC). See [PIPELINE-FLOW.md](../PIPELINE-FLOW.md).
+
+Adapt-plan junction fixture ([ADR-073](../ADR.md#adr-073--wire-transfer-orgjson-adapt-plan-junction-fixture)) — publishes the org.json nesting hard-stop that turns `SwiftMessageParserIT` red on `wire-transfer-svc`:
+
+```bash
+GUID=<guid> ./publish-remediation.sh \
+  org.json:json:20220320 \
+  rhlw-00003 \
+  "org.json CVE-2022-45688 nesting depth"
+```
+
+(Public demo jar: `…/java/remediated/org/json/json/20220320.0.0.rhlw-00003/`.)

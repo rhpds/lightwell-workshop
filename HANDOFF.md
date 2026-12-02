@@ -8,6 +8,9 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
+Last updated: 2026-12-02 (sdlc-opencode gitRef+tag → v2-main, no SHA pins; ADR-075)
+Last updated: 2026-12-02 (Acme appSeeds sourceRef → v2-main; ADR-074)
+Last updated: 2026-12-02 (wire-transfer org.json adapt-plan junction fixture; ADR-073)
 Last updated: 2026-12-02 (shipped gated adapt-plan + Dev Spaces on v8nml; E2E PASS on 2tj57; image sha-01d62ed)
 Last updated: 2026-12-02 (AO/AAP removed from charts; helper renamed remediation-helper; Tekton-only)
 Last updated: 2026-12-02 (ADR-070 adapt-plan ephemeral Agent Sandbox)
@@ -28,6 +31,30 @@ Last updated: 2026-11-19 (Module 3 procedural restructure; Antora build verified
 | PR failure adapt-plan (plan → `/approve-plan`|`/tweak-plan` → apply; Dev Spaces on re-fail) | OpenSpec [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/) · [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction) · [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure) · E2E `qa-automation/test-adapt-plan-flow.sh` · agent/runner in `rhpds/lw-sdlc-opencode` |
 
 ## Recently done
+
+- **OpenCode image from `lw-sdlc-opencode` `v2-main` (2 Dec, ADR-075).**
+  `gitRef`, ImageStream `tag`, tenant `opencodeImageTag`, and helper
+  default are all `v2-main` (no commit SHA pins).
+  → [ADR-075](ADR.md#adr-075--build-sdlc-opencode-from-lw-sdlc-opencode-v2-main)
+
+- **Acme app seeds from `v2-main` (2 Dec, ADR-074).**
+  `gitlab.appSeeds` for `wire-transfer-svc`, `benefits-mgmt-app`, and
+  `report-generator-app` now use `sourceRef: v2-main` (GitHub
+  `redhat-ads-tech/*`). Tenant GitLab default branch stays `main` (force-push
+  of that ref). Re-seed live tenants after chart change; `acme-deployment`
+  unchanged (`main`).
+  → [ADR-074](ADR.md#adr-074--seed-acme-apps-from-github-v2-main)
+
+- **wire-transfer org.json junction fixture (2 Dec, ADR-073).** In
+  `redhat-ads-tech/wire-transfer-svc` (local `../wire-transfer-svc`): declare
+  `org.json:json:20220320`, `SwiftMessageParser` + `SwiftMessageParserIT`
+  (realistic depth green; pathological 600-depth asserts parse — red on
+  `20220320.0.0.rhlw-00003` with nesting hard-stop). Renovate bumps pom;
+  adapt-plan fixes code/tests only. Upstream `mvn verify` green; rhlw IT
+  failure confirmed. Still open: push app seeds to GitHub/tenant GitLabs;
+  seed rhlw jar in Nexus; retarget Module 3 high-risk publish from h2 →
+  org.json; live prove bump → red PaC → `/approve-plan` → fix MR.
+  → [ADR-073](ADR.md#adr-073--wire-transfer-orgjson-adapt-plan-junction-fixture)
 
 - **Shipped gated adapt-plan + Dev Spaces (2 Dec, ADR-070/072, cluster v8nml).**
   `MODE=plan` creates the GitLab issue deterministically (no LLM flake);
@@ -873,7 +900,7 @@ Orchestrator → MR Verifier, ~90s from trigger to MR.
    → [ADR-013](ADR.md#adr-013--shared-opencode-image-build-to-openshift-integrated-registry)
 4. **First infra sync after enablement** must finish Job
    `opencode-image-publish` (ImageStream build) before OpenCode pods can pull.
-   Bump `opencodeImage.gitRef`/`tag` and tenant `sdlc.opencodeImageTag` together.
+   Keep `opencodeImage.gitRef`/`tag` and tenant `sdlc.opencodeImageTag` on `v2-main`.
 5. **`nexus.lightwellNetwork` is still empty in AgnosticV**, so a fresh tenant
    comes up green with no Lightwell proxy repos and therefore **no Nexus
    webhooks** — the whole chain has no entry point until credentials are

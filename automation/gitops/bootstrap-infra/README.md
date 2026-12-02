@@ -90,12 +90,14 @@ Tenants leave `sdlc.opencodeImage` empty and pull:
 
 `image-registry.openshift-image-registry.svc:5000/lightwell-images/sdlc-opencode:<opencodeImage.tag>`
 
-Bump `opencodeImage.gitRef` + `opencodeImage.tag` together, sync infra (Job re-runs), then align `sdlc.opencodeImageTag` on tenants. Does **not** depend on in-cluster Quay.
+Both `opencodeImage.gitRef` and `opencodeImage.tag` are the branch name
+`v2-main` (no commit SHAs). Sync infra (Job re-runs / `oc start-build`), then
+align tenant `sdlc.opencodeImageTag: v2-main`. Does **not** depend on in-cluster Quay.
 
 | Key | Purpose |
 |-----|---------|
 | `opencodeImage.enabled` | Install shared build/publish (default `true`) |
-| `opencodeImage.gitRef` / `tag` | Source commit and ImageStream tag (keep in sync) |
+| `opencodeImage.gitRef` / `tag` | Source branch and ImageStream tag (both `v2-main`) |
 | `opencodeImage.namespace` / `name` | ImageStream location (default `lightwell-images` / `sdlc-opencode`) |
 
 Build needs egress to GitHub, `ghcr.io` (base image), and `mirror.openshift.com` (`oc` client in the Dockerfile).

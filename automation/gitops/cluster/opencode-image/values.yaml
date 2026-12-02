@@ -3,8 +3,10 @@ opencodeImage:
   namespace: lightwell-images
   name: sdlc-opencode
   gitUrl: https://github.com/rhpds/lw-sdlc-opencode.git
-  gitRef: "01d62ed"
-  tag: sha-01d62ed
+  # Track rhpds/lw-sdlc-opencode v2-main (adapt-plan / Tekton agents).
+  # Branch name for both git ref and ImageStream tag — no commit SHAs.
+  gitRef: v2-main
+  tag: v2-main
   dockerfilePath: container/Dockerfile
   contextDir: ""
 

@@ -8,7 +8,7 @@ same change.
 - **HANDOFF.md** — short operational list (what’s done / next / gotchas).
 - **ADR.md** — why we chose it (context, decision, consequences).
 
-Last synced with HANDOFF: 2026-11-24 (Tekton remediation control plane)
+Last synced with HANDOFF: 2026-12-02 (lw-sdlc-opencode image from v2-main)
 
 ---
 
@@ -795,6 +795,39 @@ Copy and fill for each new decision:
 | **Consequences** | Depends on Dev Spaces / DevWorkspace operators becoming Ready before the second failure. Factory base URL defaults to `https://devspaces.{deployer.domain}`; override via `sdlc.adaptPlan.devspaces.factoryBaseUrl` if the CheCluster Route differs. |
 | **Relates** | [ADR-070](#adr-070--build-pull-request-failure-adapt-plan-junction), [PIPELINE-FLOW.md](PIPELINE-FLOW.md) |
 
+---
+
+## ADR-073 — wire-transfer org.json adapt-plan junction fixture
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-02 |
+| **Title** | Intentional red `build-pull-request` via `org.json` nesting-depth remediation on `wire-transfer-svc` |
+| **Context** | ADR-070 needs a reliable not-green validation that is a correct Lightwell remediation with changed behaviour — not a drop-in version bump. Chuck’s CVE-2022-45688 / `org.json` nesting hard-stop is the inspiration; the lab must still keep Renovate on `pom.xml` and adapt-plan on `src/main` + `src/test` only (two MRs, not one combined PR). |
+| **Decision** | (1) `wire-transfer-svc` declares `org.json:json:20220320` and uses `SwiftMessageParser` (`JSONML`) for optional partner SWIFT XML. (2) `SwiftMessageParserIT`: realistic depth (~30) passes on both jars; pathological depth (600) asserts “still parses” on upstream and fails on `20220320.0.0.rhlw-00003` with `JSONException: Maximum nesting depth of 512 reached`. (3) Demo trigger GAV for the junction is that rhlw coordinate (seed Nexus via `publish-remediation.sh` / public Lightwell demo repo). (4) Flow remains Renovate bump MR → red PaC → adapt-plan plan issue → `/approve-plan` → fix MR (catch at boundary + flip stress test to expect rejection). (5) Keep `h2` in the pom for other paths; Module 3 high-risk narrative should switch to org.json when content is updated. |
+| **Consequences** | Proven locally: upstream `mvn verify` green; same IT red on the rhlw jar. Content / helper publish defaults and SBOM→TPA matching for `org.json` still need follow-through. Do not teach a single agent PR that edits `pom.xml`. |
+| **Relates** | [ADR-070](#adr-070--build-pull-request-failure-adapt-plan-junction), [ADR-016](#adr-016--trigger-artifacts-must-match-app-poms), [PIPELINE-FLOW.md](PIPELINE-FLOW.md) |
+
+## ADR-074 — Seed Acme apps from GitHub `v2-main`
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-02 |
+| **Title** | Tenant GitLab app seeds pull `wire-transfer-svc`, `benefits-mgmt-app`, and `report-generator-app` from `v2-main` |
+| **Context** | Sample-app `main` tracks the older lab path. Tekton PaC, adapt-plan, and the org.json junction fixture live on each repo’s `v2-main`. Chart `gitlab.appSeeds[].sourceRef` was still `main`, so new tenants got the wrong tree. |
+| **Decision** | Set `sourceRef: v2-main` for all three `gitlab.appSeeds` entries in `bootstrap-tenant/values.yaml`. `create-gitlab-tenant` still force-pushes that ref onto the tenant project’s default branch (`main`). `acme-deployment` stays on its upstream `main`. |
+| **Consequences** | New and re-seeded tenants get v2 content (including wire-transfer fixture when present on `v2-main`). Keep GitHub `v2-main` the source of truth for demo app code; do not assume GitHub `main` matches the Tekton demo. |
+
+## ADR-075 — Build `sdlc-opencode` from `lw-sdlc-opencode` `v2-main`
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-02 |
+| **Title** | OpenCode ImageStream BuildConfig tracks `rhpds/lw-sdlc-opencode` branch `v2-main` with matching tag |
+| **Context** | Charts pinned `gitRef` / ImageStream tags to commit SHAs (often from GitHub `main`). Adapt-plan agents and Tekton runner live on `v2-main`. SHA pins force six-file bumps and drift from the branch tip. |
+| **Decision** | Use the branch name everywhere for this image: `opencodeImage.gitRef: v2-main`, `opencodeImage.tag: v2-main`, tenant `sdlc.opencodeImageTag: v2-main`, and the `_helpers.tpl` default. No commit SHA tags for `sdlc-opencode` on the Tekton path. |
+| **Consequences** | `oc start-build` / sync Job clones `v2-main` and publishes `sdlc-opencode:v2-main`. Rebuilds move the floating tag; tenants pull the branch tip without chart SHA churn. Historical ADRs may still mention old `sha-*` pins. Do not point the BuildConfig back at `main` while the demo is on the Tekton path. |
+
 ## Mapping to HANDOFF.md
 
 | Handoff theme | ADR |
@@ -803,6 +836,9 @@ Copy and fill for each new decision:
 | build-pull-request failure → adapt-plan (comment gate) | ADR-070 |
 | Remove AO/AAP from project | ADR-071 |
 | Dev Spaces on adapt re-failure | ADR-072 |
+| wire-transfer org.json junction fixture | ADR-073 |
+| Acme app seeds from `v2-main` | ADR-074 |
+| OpenCode image from `lw-sdlc-opencode` `v2-main` | ADR-075 |
 | No Lightwell credentials / inject later | ADR-001 |
 | Dashboard off by default | ADR-002 |
 | EDA JTs per org | ADR-003 |

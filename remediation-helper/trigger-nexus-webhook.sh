@@ -4,8 +4,10 @@
 #
 # Two policy demos (driven by which app TPA returns + .lightwell/policy.json):
 #
-#   needs-approval  → com.h2database:h2     → wire-transfer-svc (AO, human gate)
-#   auto-approve    → org.flywaydb:flyway-core → benefits-mgmt-app (AO, merge)
+#   needs-approval  → com.h2database:h2     → wire-transfer-svc (legacy green path)
+#   auto-approve    → org.flywaydb:flyway-core → benefits-mgmt-app
+#   adapt-plan junction (preferred): publish org.json:json:20220320 →
+#     20220320.0.0.rhlw-00003 via publish-remediation.sh (ADR-073)
 #
 # Usage:
 #   ./trigger-nexus-webhook.sh <guid> needs-approval

@@ -110,8 +110,10 @@ opencodeImage:
   namespace: lightwell-images
   name: sdlc-opencode
   gitUrl: https://github.com/rhpds/lw-sdlc-opencode.git
-  gitRef: "5a974bf"
-  tag: sha-5a974bf
+  # Build + publish from the v2 Tekton/adapt-plan line (not GitHub main).
+  # Use the branch name for both git ref and ImageStream tag — no commit SHAs.
+  gitRef: v2-main
+  tag: v2-main
   dockerfilePath: container/Dockerfile
   contextDir: ""
 
