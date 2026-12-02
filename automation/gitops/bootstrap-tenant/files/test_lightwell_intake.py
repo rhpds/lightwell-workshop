@@ -44,8 +44,8 @@ class AcceptEventTest(unittest.TestCase):
 class PlanTest(unittest.TestCase):
     def test_two_platform_apps_and_a_renovate_skip(self):
         found = [
-            intake.AppPolicy("wire-transfer-svc", {"remediation_owner": "ao", "approval": "needs_approval"}, True),
-            intake.AppPolicy("benefits-mgmt-app", {"remediation_owner": "ao", "approval": "auto_approve"}, True),
+            intake.AppPolicy("wire-transfer-svc", {"remediation_owner": "platform", "approval": "needs_approval"}, True),
+            intake.AppPolicy("benefits-mgmt-app", {"remediation_owner": "platform", "approval": "auto_approve"}, True),
             intake.AppPolicy("report-generator-app", {"remediation_owner": "renovate"}, True),
         ]
         plan = intake.plan_apps(found)
@@ -115,8 +115,8 @@ class RunIntakeTest(unittest.TestCase):
             if path.endswith("report-generator-app"):
                 return {"remediation_owner": "renovate"}, True
             if path.endswith("wire-transfer-svc"):
-                return {"remediation_owner": "ao", "approval": "needs_approval"}, True
-            return {"remediation_owner": "ao", "approval": "auto_approve"}, True
+                return {"remediation_owner": "platform", "approval": "needs_approval"}, True
+            return {"remediation_owner": "platform", "approval": "auto_approve"}, True
 
         with (
             mock.patch.object(intake, "snow_create", create),
@@ -192,7 +192,7 @@ class WebhookTargetTest(unittest.TestCase):
             "https://lightwell-intake-demo.apps.example.com",
         )
         ao = reconcile.webhook_targets(
-            "ao",
+            "platform",
             "http://sdlc-remediation-demo.aap.svc:5000/",
             "https://sdlc-remediation-demo-aap.apps.example.com/",
             "http://el-lightwell-intake.build-demo.svc:8080",

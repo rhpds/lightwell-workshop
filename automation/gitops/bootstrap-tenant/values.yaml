@@ -19,18 +19,7 @@ cliImage: registry.redhat.io/openshift5/ose-cli-rhel9:v5.0
 
 jobAnsibleImage: quay.io/agnosticd/ee-multicloud:chained-2026-08-05
 
-# Watches PipelineRuns (build-{guid}) + acme-apps Argo Application and POSTs
-# pipelinerun_terminal / argo_app_health to the tenant EDA route (ADR-036).
-cicdEdaBridge:
-  image: registry.access.redhat.com/ubi9/python-311:latest
-  pollSeconds: 15
-  # On start, annotate already-terminal objects without POSTing (avoid storms).
-  primeWithoutPost: true
 
-aap:
-  namespace: aap
-  org: "" # default user-{guid} via template helper
-  controllerUrl: "" # default https://aap-{namespace}.{deployer.domain}
 
 gitlab:
   namespace: gitlab
@@ -47,11 +36,9 @@ gitlab:
       sourceRepo: https://github.com/redhat-ads-tech/wire-transfer-svc.git
       sourceRef: main
       # Injected as .lightwell/policy.json during seed (overrides upstream if
-      # present) and carried through classify into affected_repos, which is
-      # how it reaches the MR body. The EDA activation's extra_vars do not
-      # reach AO-launched job templates, so policy is the only channel.
+      # present). Intake reads this after the TPA blast-radius query.
       policy:
-        remediation_owner: ao
+        remediation_owner: platform
         approval: needs_approval
         riskClass: HIGH
         riskRationale: Payment-critical / PCI-scoped system — requires human review
@@ -59,7 +46,7 @@ gitlab:
       sourceRepo: https://github.com/redhat-ads-tech/benefits-mgmt-app.git
       sourceRef: main
       policy:
-        remediation_owner: ao
+        remediation_owner: platform
         approval: auto_approve
         riskClass: LOW
         riskRationale: Internal HR application — no regulated data
@@ -193,25 +180,11 @@ nexus:
 
 sdlc:
   enabled: true
-  # tekton: lightwell-intake, then the app Pipelines as Code runs.
-  # ao: Event-Driven Ansible + Automation Orchestrator (legacy canvas).
-  # Default is tekton. Set ao only for a demo that still wants the canvas.
+  # Tekton is the only remediation control plane (ADR-069). AO/AAP removed.
   drive: tekton
-  namespace: "" # default sdlc-{guid}; set sdlc-control-plane only for legacy single-tenant labs
-  # Source for BOTH the EDA project (rulebooks/) and the Controller project
-  # (playbooks/). AO rulebook + start/resume orchestrator playbooks live here.
+  namespace: "" # default sdlc-{guid}
+  # OpenCode image / agents (adapt-plan, impact tools) still come from this SCM.
   scmUrl: https://github.com/rhpds/lw-sdlc-opencode.git
-  projectName: "" # default SDLC {guid}
-  activationName: "" # default sdlc-remediation-{guid}
-  decisionEnvName: "SDLC Decision Environment"
-  decisionEnvImage: quay.io/ansible/ansible-rulebook:main
-  # AO path (default): sdlc-remediation.yml — EDA bridges to Automation Orchestrator.
-  # Pre-AO chain: set orchestrator.enabled=false (uses sdlc-remediation-legacy.yml)
-  # or override rulebookName.
-  rulebookName: "" # default from orchestrator.enabled
-  edaWebhookUrl: "" # default http://{activation}.{aap.ns}.svc:5000/
-  edaWebhookRouteUrl: "" # default https://{activation}-{aap.ns}.{ingress}/
-  gitlabWebhookTargetUrl: "" # default same as edaWebhookRouteUrl
   exposeUi: true # Route to the OpenCode embedded web UI (agent transcripts); basic-auth protected
   # OTLP export from Sandbox/opencode into the cluster collector. The tenant
   # chart does not install Tempo. OpenCode 1.19.6 starts tracing when
@@ -231,8 +204,7 @@ sdlc:
   opencodeImagePullPolicy: IfNotPresent
   opencodeBaseUrl: "" # default http://opencode.{sdlc.ns}.svc:4096
   # OpenCode tool permission: ask | allow | deny, or a per-tool map.
-  # Must be "allow" for the EDA-driven flow: the agent runs unattended, and
-  # OpenCode's default of "ask" for bash parks it on a prompt forever.
+  # Must be "allow" for unattended agents (OpenCode default "ask" parks forever).
   opencodePermission: allow
   opencodeServerUsername: opencode
   opencodeServerPassword: "" # default tenant password if empty
@@ -241,32 +213,7 @@ sdlc:
   adaptPlan:
     enabled: true
     timeoutSec: 1800
-  # Automation Orchestrator — overall flow controller after Nexus→EDA filter.
-  # Install AO on the shared AAP platform (bootstrap-infra); wire webhook paths + SA here.
-  # https://docs.redhat.com/en/documentation/automation_orchestrator/2026.8/
-  orchestrator:
-    # Student goto: Automation Orchestrator owns the remediation canvas after
-    # Nexus→EDA filter. Requires AO installed on the shared platform (see
-    # bootstrap-infra README). Each tenant gets an isolated AO *project*
-    # (lightwell-{guid}), local user, EDA SA, and guid-scoped webhook paths so
-    # students do not see each other's workflows/executions.
-    # Set enabled=false only for pre-AO / legacy EDA-owned chains.
-    enabled: true # true → sdlc-remediation.yml (AO); false → sdlc-remediation-legacy.yml
-    namespace: automation-orchestrator # AO install namespace (admin secret + route)
-    # Empty → https://ao.<deployer.domain> (infra Route). No AgnosticV AO knobs needed.
-    baseUrl: ""
-    projectName: "" # default lightwell-{guid}
-    # Empty → lightwell-remediation-{start,merged,build,deploy}-{guid}
-    # One path per AO workflow (ADR-038).
-    startWebhookPath: ""
-    mergedWebhookPath: ""
-    buildWebhookPath: ""
-    deployWebhookPath: ""
-    # Compat alias for mergedWebhookPath (legacy name)
-    resumeWebhookPath: ""
-    clientId: "" # filled by ao-bootstrap Job into existingSecret (do not commit)
-    clientSecret: "" # do not commit real values
-    existingSecret: automation-orchestrator # keys: client_id, client_secret [, project_name]
+
   llm:
     # Shared RHDP MaaS gateway. AgnosticV overrides this with the per-tenant
     # endpoint the litellm_virtual_keys role exports. `model` is the switch
@@ -285,12 +232,11 @@ sdlc:
   dashboard:
     # Off by default. The dashboard ships a credential-sync hook at sync-wave 3
     # that polls 10 minutes for the Lightwell Network Secret and then fails,
-    # blocking waves 4-5 (eda-bootstrap, nexus-reconcile) and failing the whole
+    # blocking later sync waves (nexus-reconcile) and failing the whole
     # tenant sync. Enable only once nexus.lightwellNetwork is populated.
     enabled: false
     image: quay.io/bluesman/lightwell-demo-dashboard:v0.5.3
     imagePullPolicy: IfNotPresent
-    aapUser: admin
     lightwell:
       url: https://packages.redhat.com/lightwell/java/remediated/
 

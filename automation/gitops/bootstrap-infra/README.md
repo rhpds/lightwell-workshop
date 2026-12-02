@@ -1,3 +1,9 @@
+# bootstrap-infra
+
+Shared cluster platform for Lightwell. **Automation Orchestrator and AAP are
+no longer installed by this chart** ([ADR-071](../../../ADR.md#adr-071--remove-ao-and-aap-from-this-project)).
+Remediation control plane is Tekton ([PIPELINE-FLOW.md](../../../PIPELINE-FLOW.md)).
+
 # bootstrap-infra (cluster platform)
 
 Helm chart deployed on **shared lab clusters** via AgnosticV → Argo CD (cluster `ocp4_workload_gitops_bootstrap` → `lightwell-workshop`, this path).

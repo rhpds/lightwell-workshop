@@ -48,10 +48,10 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # Resolve the repo independently of where this script is invoked from: a copy
 # run out of /tmp would otherwise make REPO=/ and every helper path wrong.
 REPO="${LW_REPO:-$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null)}"
-if [[ ! -x "${REPO}/ao-trigger-helper/publish-remediation.sh" ]]; then
+if [[ ! -x "${REPO}/remediation-helper/publish-remediation.sh" ]]; then
   REPO="$(cd "$HERE/.." && pwd)"
 fi
-[[ -x "${REPO}/ao-trigger-helper/publish-remediation.sh" ]] || {
+[[ -x "${REPO}/remediation-helper/publish-remediation.sh" ]] || {
   echo "cannot locate the repo; set LW_REPO=/path/to/lightwell-workshop" >&2; exit 2; }
 # The Lightwell versioning regex maps the rhlw digits to `major`, and Renovate
 # discards a candidate whose major increment exceeds maxMajorIncrement (500).
@@ -319,7 +319,7 @@ fi
 step "Module 2 — publish the Lightwell remediation  ('A New Lightwell Remediation Becomes Available')"
 rg_before="$(latest_mr report-generator-app)"
 M2SUF="$(next_suffix report-generator-app com.fasterxml.jackson.core jackson-databind)"
-if GUID="$GUID" "${REPO}/ao-trigger-helper/publish-remediation.sh" \
+if GUID="$GUID" "${REPO}/remediation-helper/publish-remediation.sh" \
      com.fasterxml.jackson.core:jackson-databind:2.13.5 "$M2SUF" "Jackson Databind" \
      >${TMP}/m2-publish.log 2>&1; then
   ok "published jackson-databind 2.13.5.${M2SUF}"
@@ -427,7 +427,7 @@ fi
 
 if $RESET; then
   step "Reset the Acme repos to seed state"
-  if "${REPO}/ao-trigger-helper/reset-demo-repos.sh" "$GUID" >${TMP}/m3-reset.log 2>&1; then
+  if "${REPO}/remediation-helper/reset-demo-repos.sh" "$GUID" >${TMP}/m3-reset.log 2>&1; then
     ok "repos reset to upstream + policy.json"
   else
     no "reset failed — see ${TMP}/m3-reset.log"
@@ -442,7 +442,7 @@ run_path() {
   step "[$kind] Publish the remediation  (module: 'Publishing the ... Remediation')"
   before="$(latest_mr "$app")"
   local suf; suf="$(next_suffix "$app" "$(echo "$gav" | cut -d: -f1)" "$(echo "$gav" | cut -d: -f2)")"
-  if GUID="$GUID" "${REPO}/ao-trigger-helper/publish-remediation.sh" "$gav" "$suf" "$desc" \
+  if GUID="$GUID" "${REPO}/remediation-helper/publish-remediation.sh" "$gav" "$suf" "$desc" \
        >${TMP}/m3-publish-${kind}.log 2>&1; then
     if grep -q 'advisories published' ${TMP}/m3-publish-${kind}.log; then
       ok "published $gav.$suf with advisories"

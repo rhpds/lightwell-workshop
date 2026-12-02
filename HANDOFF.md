@@ -8,6 +8,7 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
+Last updated: 2026-12-02 (AO/AAP removed from charts; helper renamed remediation-helper; Tekton-only)
 Last updated: 2026-12-02 (ADR-070 autonomous adapt-plan — ephemeral Agent Sandbox per failure, no accept gate)
 Last updated: 2026-11-24 (Tekton remediation control plane, tenant `6wprg`)
 Last updated: 2026-11-19 (Module 3 procedural restructure; Antora build verified, screenshots re-shot, live-tenant verification outstanding)
@@ -21,7 +22,7 @@ Last updated: 2026-11-19 (Module 3 procedural restructure; Antora build verified
 | OpenCode agent prompts, EDA rulebooks, AAP playbooks | `rhpds/lw-sdlc-opencode` — via PR |
 | Acme sample apps (3) | `redhat-ads-tech/{wire-transfer-svc,benefits-mgmt-app,report-generator-app}` |
 | Acme deployment manifests | `redhat-ads-tech/acme-deployment` — Helm chart for Argo CD app-of-apps |
-| AO Path 2 operator helper + docs | this repo — [`ao-trigger-helper/`](ao-trigger-helper/) (scripts + [`docs/`](ao-trigger-helper/docs/)) |
+| Tekton remediation operator helper + docs | this repo — [`remediation-helper/`](remediation-helper/) (scripts + [`docs/`](remediation-helper/docs/)) |
 | Tekton remediation pipeline stages | this repo — [`PIPELINE-FLOW.md`](PIPELINE-FLOW.md) (intake ≠ app; three pipelines) |
 | PR failure adapt-plan (async ephemeral Sandbox → issue + fix MR) | OpenSpec [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/) · [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction) · E2E `qa-automation/test-adapt-plan-flow.sh` · agent/runner in `rhpds/lw-sdlc-opencode` |
 
@@ -346,13 +347,13 @@ Last updated: 2026-11-19 (Module 3 procedural restructure; Antora build verified
   Tomcat with mock API servlet (benefits plan data). `wire-transfer-svc`
   rebranded to "Acme Inc. Bank". All three have unit tests (`mvn verify`)
   and PaC `run-tests` pipeline step.
-- **AO Path 2 operator helper** in [`ao-trigger-helper/`](ao-trigger-helper/) —
+- **Tekton remediation operator helper** in [`remediation-helper/`](remediation-helper/) —
   scripts POST Nexus-shaped `CREATED` to EDA (`needs-approval` / `auto-approve`)
   and reset Acme repos. AO-context docs:
-  [`DEMO-FLOW.md`](ao-trigger-helper/docs/DEMO-FLOW.md) (narrative),
-  [`architecture.md`](ao-trigger-helper/docs/architecture.md) (wiring),
-  [`DEMO-FLOW-INVESTIGATION.md`](ao-trigger-helper/docs/DEMO-FLOW-INVESTIGATION.md)
-  (live snapshot). Index: [`docs/README.md`](ao-trigger-helper/docs/README.md).
+  [`DEMO-FLOW.md`](remediation-helper/docs/DEMO-FLOW.md) (narrative),
+  [`architecture.md`](remediation-helper/docs/architecture.md) (wiring),
+  [`DEMO-FLOW-INVESTIGATION.md`](remediation-helper/docs/DEMO-FLOW-INVESTIGATION.md)
+  (live snapshot). Index: [`docs/README.md`](remediation-helper/docs/README.md).
   → [ADR-031](ADR.md#adr-031--showcase-nexus-webhook-trigger-script)
 
 - **OpenCode web UI shows agent sessions.** Route `opencode-ui` now targets

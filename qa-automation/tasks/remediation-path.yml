@@ -67,7 +67,7 @@
 - name: "[{{ path_kind }}] Publish the remediation"
   ansible.builtin.command:
     cmd: >-
-      {{ repo_path }}/ao-trigger-helper/publish-remediation.sh
+      {{ repo_path }}/remediation-helper/publish-remediation.sh
       {{ path_gav }}
       {{ path_suffix }}
       "{{ path_desc }}"

@@ -53,9 +53,8 @@ flowchart TD
 
 Path 1 (`report-generator-app`, `remediation_owner=renovate`): intake skips
 RenovateJob; Module 2 still uses Renovate polling. Path 2 apps use
-`remediation_owner=ao` in `.lightwell/policy.json` — that value means
-**platform-owned** (intake creates a RenovateJob). It is **not** Automation
-Orchestrator ([ADR-069](ADR.md#adr-069--tekton-runs-are-the-remediation-control-plane)).
+`remediation_owner=platform` (intake creates a RenovateJob). Legacy alias `ao`
+is still accepted by intake.
 
 ---
 
@@ -73,8 +72,8 @@ flowchart TD
   S1 --> S2[Open SNOW parent incident]
   S2 --> S3[Query TPA<br/>which app SBOMs contain the GAV]
   S3 --> S4[Fetch each hit's<br/>.lightwell/policy.json from GitLab]
-  S4 --> S5{remediation_owner?}
-  S5 -->|ao = platform-owned| S6[Create RenovateJob]
+  S4 -->   S5{remediation_owner?}
+  S5 -->|platform| S6[Create RenovateJob]
   S5 -->|renovate| S7[Skip job / comment<br/>Module 2 path]
   S6 --> S8[Comment on SNOW parent<br/>child incidents as designed]
   S7 --> S8
@@ -88,7 +87,7 @@ No clone of an application repository happens in this pipeline.
 | 2 | SNOW parent | ServiceNow mock parent incident |
 | 3 | **TPA query** | Blast radius: apps whose SBOMs contain the Maven GAV |
 | 4 | Policy | `.lightwell/policy.json` per hit from GitLab |
-| 5 | Classify | `ao` → RenovateJob; `renovate` → skip |
+| 5 | Classify | `platform` → RenovateJob; `renovate` → skip |
 | 6 | Audit | Comments / child incidents on SNOW |
 
 ---
@@ -202,7 +201,7 @@ reconciles; `wait-for-argo` is what tells the incident the rollout finished.
 
 | Stage | Success looks like |
 |-------|--------------------|
-| `lightwell-intake` | PipelineRun Succeeded; SNOW parent open; **TPA** blast radius resolved; RenovateJob(s) for platform-owned (`remediation_owner=ao`) hits |
+| `lightwell-intake` | PipelineRun Succeeded; SNOW parent open; **TPA** blast radius resolved; RenovateJob(s) for platform-owned (`remediation_owner=platform`) hits |
 | Renovate | MR(s) with dependency bump (and policy/risk text on Path 2) |
 | `build-pull-request` | Green: validation table filled; Merge enabled. Not green: async adapt-plan Sandbox session (ADR-070); Merge stays blocked |
 | Person merges | A human merges the bump MR (and the fix MR when the failure junction ran) |
@@ -228,12 +227,10 @@ reconciles; `wait-for-argo` is what tells the incident the rollout finished.
 
 ## Operator entry (Path 2)
 
-Publish a remediated GAV so Nexus fires the intake webhook. The helper directory
-is still named `ao-trigger-helper` for history; under Tekton drive it only
-uploads to Nexus — it does **not** start Automation Orchestrator.
+Publish a remediated GAV so Nexus fires the intake webhook:
 
 ```bash
-cd ao-trigger-helper
+cd remediation-helper
 ./reset-demo-repos.sh <guid>
 GUID=<guid> ./publish-remediation.sh <group:artifact:version> rhlw-XXXXX "<label>"
 ```

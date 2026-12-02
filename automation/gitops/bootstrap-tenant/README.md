@@ -1,3 +1,9 @@
+# bootstrap-tenant
+
+Per-tenant Lightwell chart. **AO/AAP/EDA bootstrap removed** — Nexus webhooks
+target `lightwell-intake` (Tekton). See [PIPELINE-FLOW.md](../../../PIPELINE-FLOW.md)
+and [ADR-071](../../../ADR.md#adr-071--remove-ao-and-aap-from-this-project).
+
 # bootstrap-tenant (per lab user)
 
 Deployed once per tenant order via AgnosticV → Argo CD (`ocp4_workload_gitops_bootstrap` path `automation/gitops/bootstrap-tenant`).

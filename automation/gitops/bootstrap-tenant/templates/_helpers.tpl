@@ -7,7 +7,6 @@
 {{- end -}}
 
 {{- define "bootstrap-tenant.aapOrg" -}}
-{{- .Values.aap.org | default (printf "user-%s" .Values.guid) -}}
 {{- end -}}
 
 {{- define "bootstrap-tenant.gitlabHost" -}}
@@ -62,11 +61,9 @@ remediation fired nothing and the whole agentic path had no entry point.
 {{- end -}}
 
 {{- define "bootstrap-tenant.edaProjectName" -}}
-{{- .Values.sdlc.projectName | default (printf "SDLC %s" .Values.guid) -}}
 {{- end -}}
 
 {{- define "bootstrap-tenant.edaActivationName" -}}
-{{- .Values.sdlc.activationName | default (printf "sdlc-remediation-%s" .Values.guid) -}}
 {{- end -}}
 
 {{- define "bootstrap-tenant.nexusRouteUrl" -}}
@@ -78,23 +75,12 @@ remediation fired nothing and the whole agentic path had no entry point.
 {{- end -}}
 
 {{- define "bootstrap-tenant.aapControllerUrl" -}}
-{{- .Values.aap.controllerUrl | default (printf "https://aap-%s.%s" .Values.aap.namespace .Values.deployer.domain) -}}
 {{- end -}}
 
 {{- define "bootstrap-tenant.edaWebhookUrl" -}}
-{{- if .Values.sdlc.edaWebhookUrl -}}
-{{- .Values.sdlc.edaWebhookUrl -}}
-{{- else -}}
-{{- printf "http://%s.%s.svc.cluster.local:5000/" (include "bootstrap-tenant.edaActivationName" .) .Values.aap.namespace -}}
-{{- end -}}
 {{- end -}}
 
 {{- define "bootstrap-tenant.edaWebhookRouteUrl" -}}
-{{- if .Values.sdlc.edaWebhookRouteUrl -}}
-{{- .Values.sdlc.edaWebhookRouteUrl -}}
-{{- else -}}
-{{- printf "https://%s-%s.%s/" (include "bootstrap-tenant.edaActivationName" .) .Values.aap.namespace .Values.deployer.domain -}}
-{{- end -}}
 {{- end -}}
 
 {{- define "bootstrap-tenant.intakeAppNames" -}}
@@ -112,7 +98,7 @@ remediation fired nothing and the whole agentic path had no entry point.
 {{- end -}}
 
 {{- define "bootstrap-tenant.gitlabWebhookTargetUrl" -}}
-{{- .Values.sdlc.gitlabWebhookTargetUrl | default (include "bootstrap-tenant.edaWebhookRouteUrl" .) -}}
+{{- .Values.sdlc.gitlabWebhookTargetUrl | default (include "bootstrap-tenant.intakeWebhookRouteUrl" .) -}}
 {{- end -}}
 
 {{- define "bootstrap-tenant.opencodeBaseUrl" -}}
@@ -223,92 +209,33 @@ remediation never runs. Default to the legacy rulebook unless AO is configured.
 
 {{- define "bootstrap-tenant.drive" -}}
 {{- $d := .Values.sdlc.drive | default "tekton" -}}
-{{- if not (or (eq $d "ao") (eq $d "tekton")) -}}
-{{- fail (printf "sdlc.drive must be ao or tekton, got %q" $d) -}}
+{{- if ne $d "tekton" -}}
+{{- fail (printf "sdlc.drive must be tekton (AO/AAP removed); got %q" $d) -}}
 {{- end -}}
 {{- $d -}}
 {{- end -}}
 
+{{- /* Retired AO/AAP helpers — empty stubs so old includes are harmless. */ -}}
 {{- define "bootstrap-tenant.orchestratorEnabled" -}}
-{{- if hasKey (.Values.sdlc.orchestrator | default dict) "enabled" -}}
-{{- .Values.sdlc.orchestrator.enabled -}}
-{{- else -}}
 {{- false -}}
 {{- end -}}
-{{- end -}}
-
 {{- define "bootstrap-tenant.edaRulebookName" -}}
-{{- if .Values.sdlc.rulebookName -}}
-{{- .Values.sdlc.rulebookName -}}
-{{- else if eq (include "bootstrap-tenant.orchestratorEnabled" . | toString) "true" -}}
-{{- "sdlc-remediation.yml" -}}
-{{- else -}}
-{{- "sdlc-remediation-legacy.yml" -}}
 {{- end -}}
-{{- end -}}
-
 {{- define "bootstrap-tenant.aoSecretName" -}}
-{{- .Values.sdlc.orchestrator.existingSecret | default "automation-orchestrator" -}}
 {{- end -}}
-
-{{- /* Default AO URL from deployer.domain — same convention as infra Route ao.<domain>. */ -}}
 {{- define "bootstrap-tenant.aoBaseUrl" -}}
-{{- if and .Values.sdlc.orchestrator .Values.sdlc.orchestrator.baseUrl -}}
-{{- .Values.sdlc.orchestrator.baseUrl -}}
-{{- else -}}
-{{- printf "https://ao.%s" .Values.deployer.domain -}}
 {{- end -}}
-{{- end -}}
-
 {{- define "bootstrap-tenant.aoProjectName" -}}
-{{- if and .Values.sdlc.orchestrator .Values.sdlc.orchestrator.projectName -}}
-{{- .Values.sdlc.orchestrator.projectName -}}
-{{- else -}}
-{{- printf "lightwell-%s" .Values.guid -}}
 {{- end -}}
-{{- end -}}
-
-{{- /* Guid-scoped webhook paths — one path per AO workflow (ADR-038). */ -}}
 {{- define "bootstrap-tenant.aoStartWebhookPath" -}}
-{{- if and .Values.sdlc.orchestrator .Values.sdlc.orchestrator.startWebhookPath -}}
-{{- .Values.sdlc.orchestrator.startWebhookPath -}}
-{{- else -}}
-{{- printf "lightwell-remediation-start-%s" .Values.guid -}}
 {{- end -}}
-{{- end -}}
-
 {{- define "bootstrap-tenant.aoMergedWebhookPath" -}}
-{{- if and .Values.sdlc.orchestrator .Values.sdlc.orchestrator.mergedWebhookPath -}}
-{{- .Values.sdlc.orchestrator.mergedWebhookPath -}}
-{{- else -}}
-{{- printf "lightwell-remediation-merged-%s" .Values.guid -}}
 {{- end -}}
-{{- end -}}
-
-{{- /* Compat alias: resumeWebhookPath historically meant MR-open; now = merged. */ -}}
 {{- define "bootstrap-tenant.aoResumeWebhookPath" -}}
-{{- if and .Values.sdlc.orchestrator .Values.sdlc.orchestrator.resumeWebhookPath -}}
-{{- .Values.sdlc.orchestrator.resumeWebhookPath -}}
-{{- else -}}
-{{- include "bootstrap-tenant.aoMergedWebhookPath" . -}}
 {{- end -}}
-{{- end -}}
-
-{{- /* Retired ADR-039 — alias to merged path so stale activation vars are harmless. */ -}}
 {{- define "bootstrap-tenant.aoBuildWebhookPath" -}}
-{{- if and .Values.sdlc.orchestrator .Values.sdlc.orchestrator.buildWebhookPath -}}
-{{- .Values.sdlc.orchestrator.buildWebhookPath -}}
-{{- else -}}
-{{- include "bootstrap-tenant.aoMergedWebhookPath" . -}}
 {{- end -}}
-{{- end -}}
-
 {{- define "bootstrap-tenant.aoDeployWebhookPath" -}}
-{{- if and .Values.sdlc.orchestrator .Values.sdlc.orchestrator.deployWebhookPath -}}
-{{- .Values.sdlc.orchestrator.deployWebhookPath -}}
-{{- else -}}
-{{- printf "lightwell-remediation-deploy-%s" .Values.guid -}}
-{{- end -}}
 {{- end -}}
 
 {{- /*

@@ -770,12 +770,25 @@ Copy and fill for each new decision:
 
 ---
 
+
+## ADR-071 — Remove AO and AAP from this project
+
+| Field | Value |
+|-------|-------|
+| **Title** | Automation Orchestrator and AAP are out of lightwell-workshop |
+| **Status** | Accepted |
+| **Context** | ADR-069 made Tekton the remediation control plane. Keeping AO/AAP charts, EDA bootstrap, and `ao-trigger-helper` confused operators and provisioned unused platform. |
+| **Decision** | Delete `automation/gitops/cluster/{ao,aap}`, tenant `templates/{ao,aap,eda,cicd-eda-bridge}`, infra `aap.yaml`/`ao.yaml` Applications, and AO bootstrap scripts. Rename `ao-trigger-helper` → `remediation-helper`. Policy enum `remediation_owner=platform` (legacy `ao` still accepted by intake). `sdlc.drive` is `tekton` only. |
+| **Consequences** | Existing clusters may still have `aap` / `automation-orchestrator` namespaces until manually cleaned. AgnosticV must stop injecting AO/AAP helm values. Flow of record: [PIPELINE-FLOW.md](PIPELINE-FLOW.md). |
+| **Relates** | [ADR-069](#adr-069--tekton-runs-are-the-remediation-control-plane) |
+
 ## Mapping to HANDOFF.md
 
 | Handoff theme | ADR |
 |---------------|-----|
 | Tekton remediation control plane | ADR-069 |
 | build-pull-request failure → adapt-plan | ADR-070 |
+| Remove AO/AAP from project | ADR-071 |
 | No Lightwell credentials / inject later | ADR-001 |
 | Dashboard off by default | ADR-002 |
 | EDA JTs per org | ADR-003 |

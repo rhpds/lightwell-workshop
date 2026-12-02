@@ -55,8 +55,6 @@ spec:
                   name: dashboard-lightwell-network
                   key: password
                   optional: true
-            - name: LW_AAP_URL
-              value: {{ include "bootstrap-tenant.aapControllerUrl" . | quote }}
             - name: LW_TPA_URL
               value: {{ include "bootstrap-tenant.tpaUrl" . | quote }}
             - name: LW_SSO_URL

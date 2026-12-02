@@ -7,57 +7,34 @@ metadata:
     argocd.argoproj.io/sync-wave: "-1"
 data:
   GUID: {{ .Values.guid | quote }}
+  SDLC_DRIVE: {{ include "bootstrap-tenant.drive" . | quote }}
   KEYCLOAK_URL: {{ include "bootstrap-tenant.keycloakUrl" . | quote }}
   KEYCLOAK_TPA_REALM: {{ .Values.keycloak.realm | quote }}
   TPA_URL: {{ include "bootstrap-tenant.tpaUrl" . | quote }}
   TPA_TRUSTIFY_URL: {{ include "bootstrap-tenant.tpaUrl" . | quote }}
   # Query TPA / dataset Jobs use confidential tpa-cli (client_credentials).
-  # tpa-frontend is public and rejects password/direct-access grants.
   TPA_OAUTH_CLIENT_ID: {{ .Values.tpa.oidc.cliClientId | quote }}
   TPA_SBOM_LABEL: {{ include "bootstrap-tenant.tpaSbomLabel" . | quote }}
   GITLAB_URL: {{ include "bootstrap-tenant.gitlabHost" . | quote }}
   REMEDIATION_APP_GITLAB_PATH: {{ include "bootstrap-tenant.demoProjectPath" . | quote }}
   NEXUS_NAMESPACE: {{ include "bootstrap-tenant.nexusNamespace" . | quote }}
   NEXUS_WEBHOOK_REPOSITORIES: {{ include "bootstrap-tenant.nexusWebhookRepos" . | quote }}
-  EDA_WEBHOOK_URL: {{ include "bootstrap-tenant.edaWebhookUrl" . | quote }}
-  EDA_WEBHOOK_ROUTE_URL: {{ include "bootstrap-tenant.edaWebhookRouteUrl" . | quote }}
-  GITLAB_WEBHOOK_TARGET_URL: {{ include "bootstrap-tenant.gitlabWebhookTargetUrl" . | quote }}
-  AAP_CONTROLLER_URL: {{ include "bootstrap-tenant.aapControllerUrl" . | quote }}
+  INTAKE_WEBHOOK_URL: {{ include "bootstrap-tenant.intakeWebhookUrl" . | quote }}
+  INTAKE_WEBHOOK_ROUTE_URL: {{ include "bootstrap-tenant.intakeWebhookRouteUrl" . | quote }}
   SDLC_NAMESPACE: {{ include "bootstrap-tenant.sdlcNamespace" . | quote }}
   SDLC_SANDBOX_NAMESPACE: {{ include "bootstrap-tenant.sandboxNamespace" . | quote }}
   EPHEMERAL_NS_PREFIX: {{ include "bootstrap-tenant.ephemeralNsPrefix" . | quote }}
-  EDA_PROJECT_NAME: {{ include "bootstrap-tenant.edaProjectName" . | quote }}
-  EDA_PROJECT_SCM_URL: {{ .Values.sdlc.scmUrl | quote }}
-  EDA_RULEBOOK_NAME: {{ include "bootstrap-tenant.edaRulebookName" . | quote }}
-  EDA_ACTIVATION_NAME: {{ include "bootstrap-tenant.edaActivationName" . | quote }}
-  EDA_DECISION_ENV_NAME: {{ .Values.sdlc.decisionEnvName | quote }}
-  EDA_DECISION_ENV_IMAGE: {{ .Values.sdlc.decisionEnvImage | quote }}
-  EDA_ORGANIZATION_NAME: {{ include "bootstrap-tenant.aapOrg" . | quote }}
   OPENCODE_BASE_URL: {{ include "bootstrap-tenant.opencodeBaseUrl" . | quote }}
   OPENCODE_UI_URL: {{ include "bootstrap-tenant.opencodeUiUrl" . | quote }}
   OPENCODE_SERVER_USERNAME: {{ .Values.sdlc.opencodeServerUsername | quote }}
   NEXUS_URL: {{ include "bootstrap-tenant.nexusRouteUrl" . | quote }}
   SNOW_URL: {{ include "bootstrap-tenant.snowUrl" . | quote }}
   SNOW_SVC_URL: {{ include "bootstrap-tenant.snowSvcUrl" . | quote }}
-  AAP_ORG: {{ include "bootstrap-tenant.aapOrg" . | quote }}
   {{- /*
     Per-app risk classification, keyed by app name. The remediation MR body
-    renders this as the "Acme Inc. Risk Class" row and uses it to decide
-    whether to demand human review, so it has to reach the agent rather than
-    live only in values.yaml.
+    renders this as the "Acme Inc. Risk Class" row.
   */}}
   APP_RISK_METADATA: {{ include "bootstrap-tenant.appRiskMetadata" . | quote }}
-  AO_ENABLED: {{ include "bootstrap-tenant.orchestratorEnabled" . | quote }}
-  AO_BASE_URL: {{ include "bootstrap-tenant.aoBaseUrl" . | quote }}
-  AO_PROJECT_NAME: {{ include "bootstrap-tenant.aoProjectName" . | quote }}
-  AO_START_WEBHOOK_PATH: {{ include "bootstrap-tenant.aoStartWebhookPath" . | quote }}
-  AO_MERGED_WEBHOOK_PATH: {{ include "bootstrap-tenant.aoMergedWebhookPath" . | quote }}
-  AO_BUILD_WEBHOOK_PATH: {{ include "bootstrap-tenant.aoBuildWebhookPath" . | quote }}
-  AO_DEPLOY_WEBHOOK_PATH: {{ include "bootstrap-tenant.aoDeployWebhookPath" . | quote }}
-  AO_RESUME_WEBHOOK_PATH: {{ include "bootstrap-tenant.aoResumeWebhookPath" . | quote }}
-  {{- /* Prefer existingSecret on the eda-bootstrap Job; these are fallbacks for lab/dev only. */}}
-  AO_CLIENT_ID: {{ (.Values.sdlc.orchestrator).clientId | default "" | quote }}
-  AO_CLIENT_SECRET: {{ (.Values.sdlc.orchestrator).clientSecret | default "" | quote }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -68,7 +45,6 @@ metadata:
     argocd.argoproj.io/sync-wave: "0"
 data:
   NEXUS_WEBHOOK_REPOSITORIES: {{ include "bootstrap-tenant.nexusWebhookRepos" . | quote }}
-  EDA_WEBHOOK_URL: {{ include "bootstrap-tenant.edaWebhookUrl" . | quote }}
-  # nexus-reconcile falls back to this when Nexus rejects the in-cluster URL.
-  EDA_WEBHOOK_ROUTE_URL: {{ include "bootstrap-tenant.edaWebhookRouteUrl" . | quote }}
+  INTAKE_WEBHOOK_URL: {{ include "bootstrap-tenant.intakeWebhookUrl" . | quote }}
+  INTAKE_WEBHOOK_ROUTE_URL: {{ include "bootstrap-tenant.intakeWebhookRouteUrl" . | quote }}
   SKIP_WEBHOOK_SETUP: {{ if .Values.sdlc.enabled }}"false"{{ else }}"true"{{ end }}

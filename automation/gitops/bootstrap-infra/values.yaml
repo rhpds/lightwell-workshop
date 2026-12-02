@@ -52,24 +52,10 @@ gitlab:
   rootPassword: changeme
   repos: []
 
-aap:
-  namespace: aap
-  channel: stable-2.7
-  source: redhat-operators-snapshot-v5
-  manifestUrl: https://d3s3zqyaz8cp2d.cloudfront.net/aap/manifest.zip
 
-orchestrator:
-  enabled: true
-  namespace: automation-orchestrator
-  channel: stable
-  source: redhat-operators-snapshot-v4
-  postgres:
-    instances: 1
-    image: ghcr.io/cloudnative-pg/postgresql:15
-    storageSize: 20Gi
-    sslMode: require
 
 cnpg:
+  enabled: false  # was AO Postgres only; keep chart available but off
   namespace: cloudnative-pg
   channel: stable-v1
   source: certified-operators-snapshot-v4

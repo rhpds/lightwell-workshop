@@ -75,7 +75,7 @@
 - name: "M2 | Publish the Lightwell remediation"
   ansible.builtin.command:
     cmd: >-
-      {{ repo_path }}/ao-trigger-helper/publish-remediation.sh
+      {{ repo_path }}/remediation-helper/publish-remediation.sh
       com.fasterxml.jackson.core:jackson-databind:2.13.5
       {{ m2_suffix }} "Jackson Databind"
   environment:

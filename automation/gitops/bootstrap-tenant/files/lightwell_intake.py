@@ -75,7 +75,7 @@ def plan_apps(found: list[AppPolicy]) -> IntakePlan:
             invalid.append(app.name)
             continue
         owner = app.policy.get("remediation_owner")
-        if owner == "ao":
+        if owner in ("platform", "ao"):  # ao = legacy alias
             platform.append(app)
         elif owner == "renovate":
             skipped.append(app)

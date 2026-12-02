@@ -394,12 +394,9 @@ def webhook_targets(
     listener_url: str,
     listener_route: str,
 ) -> list[str]:
-    """ao posts to Event-Driven Ansible. tekton posts to the intake EventListener."""
-    if drive == "tekton":
-        chosen = (listener_url, listener_route)
-    else:
-        chosen = (eda_url, eda_route)
-    return [url for url in chosen if url]
+    """Always prefer the Tekton intake EventListener. eda_* kept for signature compat."""
+    _ = (drive, eda_url, eda_route)
+    return [url for url in (listener_url, listener_route) if url]
 
 
 def main() -> None:
@@ -408,7 +405,7 @@ def main() -> None:
     nexus_pass = env("NEXUS_ADMIN_PASSWORD", required=True)
     lw_user = env("LIGHTWELL_NETWORK_USERNAME", "")
     lw_pass = env("LIGHTWELL_NETWORK_PASSWORD", "")
-    drive = env("SDLC_DRIVE", "ao")
+    drive = env("SDLC_DRIVE", "tekton")
     eda_url = env("EDA_WEBHOOK_URL", "")
     eda_route_url = env("EDA_WEBHOOK_ROUTE_URL", "")
     listener_url = env("INTAKE_WEBHOOK_URL", "")
