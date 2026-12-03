@@ -188,6 +188,8 @@ spec:
                 value: {{ include "bootstrap-tenant.nexusRouteUrl" . | trimPrefix "https://" | quote }}
               - name: NEXUS_SECRET_NAMESPACE
                 value: {{ include "bootstrap-tenant.nexusNamespace" . | quote }}
+              - name: FACTORY_BASE
+                value: {{ include "bootstrap-tenant.devspacesFactoryBase" . | quote }}
             script: |
               #!/bin/sh
               set -eu

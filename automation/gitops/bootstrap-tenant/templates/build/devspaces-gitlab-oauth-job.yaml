@@ -1,0 +1,201 @@
+{{- if and .Values.build.enabled .Values.sdlc.enabled (.Values.sdlc.adaptPlan.enabled | default true) (.Values.sdlc.adaptPlan.devspaces.enabled | default true) }}
+# Register a GitLab OAuth application for this tenant's GitLab and publish the
+# client id/secret into openshift-devspaces so factory clones of acme-{guid}/*
+# work without a PAT (ADR-077).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sync-devspaces-gitlab-oauth
+  namespace: {{ include "bootstrap-tenant.jobNamespace" . }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sync-devspaces-gitlab-oauth-secrets-{{ .Values.guid }}
+  namespace: openshift-devspaces
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sync-devspaces-gitlab-oauth-secrets-{{ .Values.guid }}
+  namespace: openshift-devspaces
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sync-devspaces-gitlab-oauth-secrets-{{ .Values.guid }}
+subjects:
+  - kind: ServiceAccount
+    name: sync-devspaces-gitlab-oauth
+    namespace: {{ include "bootstrap-tenant.jobNamespace" . }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sync-devspaces-gitlab-oauth-pat-{{ .Values.guid }}
+  namespace: build-{{ .Values.guid }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["gitlab-pac-token"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sync-devspaces-gitlab-oauth-pat-{{ .Values.guid }}
+  namespace: build-{{ .Values.guid }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sync-devspaces-gitlab-oauth-pat-{{ .Values.guid }}
+subjects:
+  - kind: ServiceAccount
+    name: sync-devspaces-gitlab-oauth
+    namespace: {{ include "bootstrap-tenant.jobNamespace" . }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: sync-devspaces-gitlab-oauth-{{ .Values.guid }}
+  namespace: {{ include "bootstrap-tenant.jobNamespace" . }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  ttlSecondsAfterFinished: 600
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: sync-devspaces-gitlab-oauth
+      containers:
+        - name: sync
+          image: {{ .Values.cliImage | quote }}
+          env:
+            - name: GUID
+              value: {{ .Values.guid | quote }}
+            - name: BUILD_NS
+              value: build-{{ .Values.guid }}
+            - name: GITLAB_WEB
+              value: {{ include "bootstrap-tenant.gitlabHost" . | quote }}
+            - name: FACTORY_BASE
+              value: {{ include "bootstrap-tenant.devspacesFactoryBase" . | quote }}
+            - name: SECRET_NAME
+              value: gitlab-oauth-{{ .Values.guid }}
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              echo "Configuring Dev Spaces GitLab OAuth for ${GITLAB_WEB}"
+              if oc get secret "${SECRET_NAME}" -n openshift-devspaces >/dev/null 2>&1; then
+                echo "Secret openshift-devspaces/${SECRET_NAME} already exists"
+                exit 0
+              fi
+              if ! oc get secret gitlab-pac-token -n "${BUILD_NS}" >/dev/null 2>&1; then
+                echo "WARN: ${BUILD_NS}/gitlab-pac-token missing; skip OAuth setup"
+                exit 0
+              fi
+              TOKEN=$(oc get secret gitlab-pac-token -n "${BUILD_NS}" -o jsonpath='{.data.token}' | base64 -d)
+              REDIRECT="${FACTORY_BASE%/}/api/oauth/callback"
+              export TOKEN REDIRECT GITLAB_WEB GUID SECRET_NAME
+              python3 - <<'PY'
+              import json, os, ssl, urllib.error, urllib.request
+
+              gitlab = os.environ["GITLAB_WEB"].rstrip("/")
+              token = os.environ["TOKEN"]
+              redirect = os.environ["REDIRECT"]
+              name = f"OpenShift Dev Spaces ({os.environ['GUID']})"
+              ctx = ssl._create_unverified_context()
+
+              def call(method, path, body=None):
+                  data = None if body is None else json.dumps(body).encode()
+                  req = urllib.request.Request(
+                      f"{gitlab}/api/v4{path}",
+                      data=data,
+                      method=method,
+                      headers={
+                          "PRIVATE-TOKEN": token,
+                          "Content-Type": "application/json",
+                          "Accept": "application/json",
+                      },
+                  )
+                  try:
+                      with urllib.request.urlopen(req, context=ctx, timeout=60) as resp:
+                          return resp.status, json.loads(resp.read().decode() or "{}")
+                  except urllib.error.HTTPError as exc:
+                      raw = exc.read().decode()
+                      try:
+                          payload = json.loads(raw) if raw else {}
+                      except json.JSONDecodeError:
+                          payload = {"raw": raw[:500]}
+                      return exc.code, payload
+
+              # Reuse an existing app with the same name when possible.
+              st, apps = call("GET", "/applications")
+              app_id = secret = ""
+              if st == 200 and isinstance(apps, list):
+                  for app in apps:
+                      if app.get("application_name") == name or app.get("name") == name:
+                          app_id = str(app.get("application_id") or app.get("uid") or app.get("id") or "")
+                          secret = str(app.get("secret") or "")
+                          break
+              if not app_id or not secret:
+                  st, app = call(
+                      "POST",
+                      "/applications",
+                      {
+                          "name": name,
+                          "redirect_uri": redirect,
+                          "scopes": "api read_user write_repository openid",
+                          "confidential": True,
+                      },
+                  )
+                  if st not in (200, 201):
+                      print(f"WARN: create application failed HTTP {st}: {app}")
+                      raise SystemExit(0)
+                  app_id = str(app.get("application_id") or app.get("uid") or app.get("id") or "")
+                  secret = str(app.get("secret") or "")
+              if not app_id or not secret:
+                  print("WARN: GitLab application response missing id/secret")
+                  raise SystemExit(0)
+              open("/tmp/oauth.out", "w", encoding="utf-8").write(
+                  json.dumps({"id": app_id, "secret": secret})
+              )
+              print(f"GitLab OAuth application ready id={app_id[:8]}…")
+              PY
+              APP_ID=$(python3 -c 'import json; print(json.load(open("/tmp/oauth.out"))["id"])')
+              APP_SECRET=$(python3 -c 'import json; print(json.load(open("/tmp/oauth.out"))["secret"])')
+              oc apply -f - <<EOF
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: ${SECRET_NAME}
+                namespace: openshift-devspaces
+                labels:
+                  app.kubernetes.io/part-of: che.eclipse.org
+                  app.kubernetes.io/component: oauth-scm-configuration
+                annotations:
+                  che.eclipse.org/oauth-scm-server: gitlab
+                  che.eclipse.org/scm-server-endpoint: ${GITLAB_WEB}
+              type: Opaque
+              stringData:
+                id: "${APP_ID}"
+                secret: "${APP_SECRET}"
+              EOF
+              echo "Applied openshift-devspaces/${SECRET_NAME} for ${GITLAB_WEB}"
+{{- end }}

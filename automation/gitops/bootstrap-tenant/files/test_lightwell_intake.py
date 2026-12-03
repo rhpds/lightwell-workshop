@@ -90,6 +90,35 @@ class RenovateJobTest(unittest.TestCase):
         self.assertIn('"artifact_id": "{{{depName}}}"', body)
         self.assertEqual(job["spec"]["discoveryFilters"], ["acme-demo/benefits-mgmt-app"])
 
+    def test_pr_body_includes_devspaces_factory(self):
+        job = intake.renovate_job(
+            app="benefits-mgmt-app",
+            gitlab_group="acme-demo",
+            namespace="user-demo-renovate",
+            gitlab_endpoint="https://gitlab.example/api/v4",
+            nexus_host="nexus.example.com",
+            nexus_password="secret",
+            gav="org.apache.commons:commons-text:1.9.rhlw-00002",
+            factory_base="https://devspaces.apps.example.com",
+            gitlab_web="https://gitlab.example",
+        )
+        body = json.loads(job["spec"]["renovateConfig"]["inline"])["prBodyNotes"][0]
+        self.assertIn("Open in Dev Spaces", body)
+        self.assertIn(
+            "https://devspaces.apps.example.com/#https://gitlab.example/acme-demo/benefits-mgmt-app/-/tree/{{{branchName}}}",
+            body,
+        )
+        self.assertEqual(
+            intake.factory_url(
+                "https://devspaces.example/",
+                "https://gitlab.example/",
+                "acme-g",
+                "wire-transfer-svc",
+                "lightwell/adapt-1-fix",
+            ),
+            "https://devspaces.example/#https://gitlab.example/acme-g/wire-transfer-svc/-/tree/lightwell/adapt-1-fix",
+        )
+
     def test_renovate_owner_produces_no_job(self):
         plan = intake.plan_apps(
             [intake.AppPolicy("report-generator-app", {"remediation_owner": "renovate"}, True)]

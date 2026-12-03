@@ -184,6 +184,8 @@ spec:
                               secretKeyRef:
                                 name: gitlab-root-pat
                                 key: token
+                          - name: DEVSPACES_FACTORY_BASE
+                            value: {{ include "bootstrap-tenant.devspacesFactoryBase" . | quote }}
                           - name: OPENCODE_CONFIG_CONTENT
                             valueFrom:
                               configMapKeyRef:

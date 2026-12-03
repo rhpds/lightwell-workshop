@@ -106,7 +106,25 @@ def plan_apps(found: list[AppPolicy]) -> IntakePlan:
     return IntakePlan(ok=ok, comment="\n".join(lines), platform=platform, skipped=skipped, invalid=invalid, error=error)
 
 
-def _pr_body(risk_class: str, approval: str) -> str:
+def factory_url(
+    factory_base: str,
+    gitlab_web: str,
+    group: str,
+    app: str,
+    branch: str,
+) -> str:
+    """Dev Spaces factory link for a GitLab project branch (ADR-077)."""
+    base = (factory_base or "").rstrip("/")
+    host = (gitlab_web or "").rstrip("/")
+    group = (group or "").strip("/")
+    app = (app or "").strip("/")
+    branch = (branch or "").strip("/")
+    if not base or not host or not group or not app or not branch:
+        return ""
+    return f"{base}/#{host}/{group}/{app}/-/tree/{branch}"
+
+
+def _pr_body(risk_class: str, approval: str, factory: str = "") -> str:
     """Note Renovate renders once per upgrade.
 
     prBodyTemplate only inserts named sections (header, notes, footer). The
@@ -116,7 +134,7 @@ def _pr_body(risk_class: str, approval: str) -> str:
     """
     risk = risk_class or "NONE"
     recorded = approval or "unspecified"
-    return (
+    parts = [
         "Lightwell rebuild of {{{depName}}} from {{{currentVersion}}} to {{{newVersion}}}.\n\n"
         "Renovate changed the dependency version. The pipeline measures that change. "
         "A person merges the request.\n\n"
@@ -131,7 +149,14 @@ def _pr_body(risk_class: str, approval: str) -> str:
         '{"artifact_id": "{{{depName}}}", "new_version": "{{{newVersion}}}", '
         '"old_version": "{{{currentVersion}}}"}\n'
         "```\n"
-    )
+    ]
+    if factory:
+        parts.append(
+            "\n## Open in Dev Spaces\n\n"
+            f"[Open this branch in OpenShift Dev Spaces]({factory})\n\n"
+            "On-demand workspace (Java/Maven + OpenCode). Nothing starts until you open the link.\n"
+        )
+    return "".join(parts)
 
 
 def renovate_job(
@@ -145,8 +170,17 @@ def renovate_job(
     gav: str,
     risk_class: str = "",
     approval: str = "",
+    factory_base: str = "",
+    gitlab_web: str = "",
 ) -> dict:
     """RenovateJob that does not extend the upstream preset's registry URL."""
+    factory = factory_url(
+        factory_base,
+        gitlab_web,
+        gitlab_group,
+        app,
+        "{{{branchName}}}",
+    )
     config = {
         "onboarding": False,
         "requireConfig": "optional",
@@ -180,7 +214,7 @@ def renovate_job(
         "packageRules": [{"matchPackageNames": ["com.acme.*:*"], "enabled": False}],
         "dockerfile": {"enabled": False},
         "github-actions": {"enabled": False},
-        "prBodyNotes": [_pr_body(risk_class, approval)],
+        "prBodyNotes": [_pr_body(risk_class, approval, factory)],
         "prBodyTemplate": "{{{notes}}}",
     }
     encoded = json.dumps(config)
@@ -371,6 +405,7 @@ def run_intake(
     gitlab_endpoint: str,
     nexus_host: str,
     nexus_password: str,
+    factory_base: str = "",
 ) -> IntakeResult:
     gav = f"{group}:{artifact}:{version}"
     parent = snow_create(
@@ -418,6 +453,8 @@ def run_intake(
                 gav=gav,
                 risk_class=str((app.policy or {}).get("riskClass") or ""),
                 approval=str((app.policy or {}).get("approval") or ""),
+                factory_base=factory_base,
+                gitlab_web=gitlab_url,
             )
         )
     return IntakeResult(True, parent, children, jobs, decision.comment)
@@ -454,6 +491,7 @@ def main() -> None:
         nexus_host=os.environ["NEXUS_HOST"],
         nexus_password=os.environ.get("NEXUS_ADMIN_PASSWORD")
         or kube_secret(os.environ["NEXUS_SECRET_NAMESPACE"], "nexus-admin-secret", "password"),
+        factory_base=os.environ.get("FACTORY_BASE", ""),
     )
     for job in result.jobs:
         kube_apply_renovate_job(job)

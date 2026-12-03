@@ -8,6 +8,7 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
+Last updated: 2026-12-03 (ADR-077 Dev Spaces factory links + Java/OpenCode workspace)
 Last updated: 2026-12-03 (reset-demo-repos also clears Tekton runs + Snow)
 Last updated: 2026-12-03 (syft OCI auth on push SBOM; intake platform owner in CM/reset helper)
 Last updated: 2026-12-02 (sdlc-opencode gitRef+tag → v2-main, no SHA pins; ADR-075)
@@ -33,6 +34,15 @@ Last updated: 2026-11-19 (Module 3 procedural restructure; Antora build verified
 | PR failure adapt-plan (plan → `/approve-plan`|`/tweak-plan` → apply; Dev Spaces on re-fail) | OpenSpec [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/) · [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction) · [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure) · E2E `qa-automation/test-adapt-plan-flow.sh` · agent/runner in `rhpds/lw-sdlc-opencode` |
 
 ## Recently done
+
+- **Dev Spaces factory links on Lightwell MRs (3 Dec, ADR-077).**
+  Renovate `prBodyNotes` (intake `FACTORY_BASE` + `{{{branchName}}}`), PaC
+  `devspaces/open` commit status + MR description section, adapt-plan
+  `DEVSPACES_FACTORY_BASE` / `gitlab_api.py mr-create`, per-app `devfile.yaml`
+  (Java/Maven + OpenCode), LLM secret sync into `devspaces-{guid}`, and
+  GitLab OAuth Job → `openshift-devspaces/gitlab-oauth-{guid}`. Eager
+  DevWorkspace remains ADR-072 re-fail only.
+  → [ADR-077](ADR.md#adr-077--dev-spaces-factory-links-on-lightwell-mrs)
 
 - **Demo reset covers Snow + Tekton (3 Dec).**
   `remediation-helper/reset-demo-repos.sh` now also deletes RenovateJobs,

@@ -213,9 +213,11 @@ Params: `bundle-json`, `run-id`, `mode` (default `plan`), `issue-iid`, `comment-
 |-------|--------|
 | Pipeline + RBAC | `bootstrap-tenant` → `templates/build/adapt-plan-pipeline.yaml` |
 | Issue Note Hook EL + Route | `templates/build/adapt-plan-issue-listener.yaml` → `adapt-plan-note-{guid}.{domain}` |
-| Tenant Dev Spaces ns + RBAC | `templates/build/adapt-plan-devspaces.yaml` → `devspaces-{guid}` |
+| Tenant Dev Spaces ns + RBAC + LLM sync | `templates/build/adapt-plan-devspaces.yaml` → `devspaces-{guid}` |
+| GitLab OAuth for Dev Spaces | `templates/build/devspaces-gitlab-oauth-job.yaml` → `openshift-devspaces/gitlab-oauth-{guid}` |
 | Note webhooks on seed apps | `templates/gitlab/job-create.yaml` (`note_events`) |
 | Dev Spaces operator + CheCluster | `automation/gitops/cluster/devspaces` (infra Application) |
+| Factory links on MRs (ADR-077) | Intake Renovate notes + PaC `devspaces/open` + adapt `mr-create`; app `devfile.yaml` |
 | Runner / agent | `lw-sdlc-opencode` — `scripts/adapt-plan-autonomous.sh`, agent `adapt-plan` |
 
 E2E reporter: `qa-automation/test-adapt-plan-flow.sh <guid>` (defaults to `mode=plan`).  
@@ -263,7 +265,7 @@ reconciles; `wait-for-argo` is what tells the incident the rollout finished.
 |-------|--------------------|
 | `lightwell-intake` | PipelineRun Succeeded; SNOW parent open; **TPA** blast radius resolved; RenovateJob(s) for platform-owned (`remediation_owner=platform`) hits |
 | Renovate | MR(s) with dependency bump (and policy/risk text on Path 2) |
-| `build-pull-request` | Green: validation table filled; Merge enabled. Not green on a bump MR: async `mode=plan` issue (ADR-070). Not green on `lightwell/adapt-*`: Dev Spaces link (ADR-072). Merge stays blocked |
+| `build-pull-request` | Always: factory URL in description + `devspaces/open` status (ADR-077). Green: validation table filled; Merge enabled. Not green on a bump MR: async `mode=plan` issue (ADR-070). Not green on `lightwell/adapt-*`: eager DevWorkspace (ADR-072 only). Merge stays blocked |
 | Human gate | `/approve-plan` or `/tweak-plan …` on the plan issue → apply/tweak → fix MR (`Closes #iid`) |
 | Person merges | A human merges the bump MR (and the fix MR when the failure junction ran) |
 | `build-push-to-main` | Image in Nexus OCI; SBOM in TPA; promote commit on `acme-deployment`; Argo Healthy |

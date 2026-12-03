@@ -15,6 +15,10 @@ spec:
       logLevel: INFO
     metrics:
       enable: true
+  # Per-tenant GitLab OAuth secrets are applied by bootstrap-tenant Job
+  # sync-devspaces-gitlab-oauth-* into this namespace (labels
+  # app.kubernetes.io/component=oauth-scm-configuration). The operator picks
+  # them up from Secret annotations (che.eclipse.org/scm-server-endpoint).
   devEnvironments:
     startTimeoutSeconds: 300
     defaultEditor: che-incubator/che-code/latest

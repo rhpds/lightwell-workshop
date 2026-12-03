@@ -1,5 +1,6 @@
 {{- if and .Values.build.enabled .Values.sdlc.enabled (.Values.sdlc.adaptPlan.enabled | default true) (.Values.sdlc.adaptPlan.devspaces.enabled | default true) }}
-# Per-tenant Dev Spaces workspace namespace for adapt-plan second-failure escalation.
+# Per-tenant Dev Spaces workspace namespace for adapt-plan second-failure escalation
+# and on-demand factory links (ADR-072 / ADR-077).
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -21,8 +22,12 @@ data:
   DEVSPACES_NS: {{ include "bootstrap-tenant.devspacesNamespace" . | quote }}
   FACTORY_BASE: {{ include "bootstrap-tenant.devspacesFactoryBase" . | quote }}
   GUID: {{ .Values.guid | quote }}
+  GITLAB_WEB: {{ include "bootstrap-tenant.gitlabHost" . | quote }}
+{{- if .Values.sdlc.llm.model }}
+  OPENCODE_CONFIG_CONTENT: {{ dict "model" (printf "litellm/%s" .Values.sdlc.llm.model) "permission" .Values.sdlc.opencodePermission "provider" (dict "litellm" (dict "npm" "@ai-sdk/openai-compatible" "name" "LiteLLM" "options" (dict "baseURL" .Values.sdlc.llm.baseUrl "apiKey" "{env:OPENAI_API_KEY}") "models" (dict .Values.sdlc.llm.model (dict "name" .Values.sdlc.llm.model)))) | toJson | quote }}
+{{- end }}
 ---
-# Pipeline SA creates DevWorkspace CRs when an adapt fix MR fails CI again.
+# Pipeline SA creates DevWorkspace CRs when an adapt fix MR fails CI again (ADR-072 only).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -53,4 +58,142 @@ subjects:
   - kind: ServiceAccount
     name: pipeline
     namespace: build-{{ .Values.guid }}
+---
+# Mirror LiteLLM key + OpenCode config into the Dev Spaces tenant namespace so
+# factory / ADR-072 workspaces get OPENAI_API_KEY and OPENCODE_CONFIG_CONTENT.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sync-devspaces-llm
+  namespace: {{ include "bootstrap-tenant.sdlcNamespace" . }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sync-devspaces-llm-{{ .Values.guid }}
+  namespace: {{ include "bootstrap-tenant.devspacesNamespace" . }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+rules:
+  - apiGroups: [""]
+    resources: ["secrets", "configmaps"]
+    verbs: ["get", "list", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sync-devspaces-llm-{{ .Values.guid }}
+  namespace: {{ include "bootstrap-tenant.devspacesNamespace" . }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sync-devspaces-llm-{{ .Values.guid }}
+subjects:
+  - kind: ServiceAccount
+    name: sync-devspaces-llm
+    namespace: {{ include "bootstrap-tenant.sdlcNamespace" . }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sync-devspaces-llm-read-{{ .Values.guid }}
+  namespace: {{ include "bootstrap-tenant.sdlcNamespace" . }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+rules:
+  - apiGroups: [""]
+    resources: ["secrets", "configmaps"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sync-devspaces-llm-read-{{ .Values.guid }}
+  namespace: {{ include "bootstrap-tenant.sdlcNamespace" . }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sync-devspaces-llm-read-{{ .Values.guid }}
+subjects:
+  - kind: ServiceAccount
+    name: sync-devspaces-llm
+    namespace: {{ include "bootstrap-tenant.sdlcNamespace" . }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: sync-devspaces-llm-{{ .Values.guid }}
+  namespace: {{ include "bootstrap-tenant.sdlcNamespace" . }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  ttlSecondsAfterFinished: 600
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: sync-devspaces-llm
+      containers:
+        - name: sync
+          image: {{ .Values.cliImage | quote }}
+          env:
+            - name: SDLC_NS
+              value: {{ include "bootstrap-tenant.sdlcNamespace" . | quote }}
+            - name: DS_NS
+              value: {{ include "bootstrap-tenant.devspacesNamespace" . | quote }}
+            - name: LLM_SECRET
+              value: {{ include "bootstrap-tenant.opencodeLlmSecretName" . | quote }}
+            - name: BUILD_NS
+              value: build-{{ .Values.guid }}
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              echo "Syncing Dev Spaces LLM materials into ${DS_NS}"
+              if oc get secret "${LLM_SECRET}" -n "${SDLC_NS}" >/dev/null 2>&1; then
+                KEY=$(oc get secret "${LLM_SECRET}" -n "${SDLC_NS}" -o jsonpath='{.data.api_key}')
+                oc apply -f - <<EOF
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: opencode-llm
+                namespace: ${DS_NS}
+                labels:
+                  app.kubernetes.io/part-of: che.eclipse.org
+                  app.kubernetes.io/component: workspace-secret
+                  controller.devfile.io/mount-to-devworkspace: "true"
+                  controller.devfile.io/watch-secret: "true"
+                annotations:
+                  che.eclipse.org/mount-as: env
+                  controller.devfile.io/mount-as: env
+              type: Opaque
+              data:
+                OPENAI_API_KEY: ${KEY}
+              EOF
+                echo "mirrored ${LLM_SECRET} -> ${DS_NS}/opencode-llm (OPENAI_API_KEY)"
+              else
+                echo "WARN: ${SDLC_NS}/${LLM_SECRET} missing; skip LLM secret"
+              fi
+              CFG=$(oc get configmap adapt-plan-devspaces -n "${BUILD_NS}" -o jsonpath='{.data.OPENCODE_CONFIG_CONTENT}' 2>/dev/null || true)
+              if [ -n "${CFG}" ]; then
+                oc create configmap opencode-devspaces-config -n "${DS_NS}" \
+                  --from-literal=OPENCODE_CONFIG_CONTENT="${CFG}" \
+                  --dry-run=client -o yaml | oc apply -f -
+                oc label configmap opencode-devspaces-config -n "${DS_NS}" \
+                  app.kubernetes.io/part-of=che.eclipse.org \
+                  app.kubernetes.io/component=workspace-config \
+                  controller.devfile.io/mount-to-devworkspace=true --overwrite
+                oc annotate configmap opencode-devspaces-config -n "${DS_NS}" \
+                  che.eclipse.org/mount-as=env \
+                  controller.devfile.io/mount-as=env --overwrite
+                echo "mirrored OPENCODE_CONFIG_CONTENT into ${DS_NS}"
+              fi
 {{- end }}

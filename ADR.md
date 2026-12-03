@@ -8,7 +8,7 @@ same change.
 - **HANDOFF.md** — short operational list (what’s done / next / gotchas).
 - **ADR.md** — why we chose it (context, decision, consequences).
 
-Last synced with HANDOFF: 2026-12-03 (syft OCI auth on push SBOM)
+Last synced with HANDOFF: 2026-12-03 (Dev Spaces factory links on MRs — TODO)
 
 ---
 
@@ -838,6 +838,17 @@ Copy and fill for each new decision:
 | **Decision** | In each Acme app’s `.tekton/build-push-to-main.yaml`, bind `docker-credentials` into `generate-upload-sbom`, copy `.dockerconfigjson` to `$DOCKER_CONFIG/config.json`, then run syft. Keep using the image reference already pushed by buildah. |
 | **Consequences** | Push pipelines can upload CycloneDX to TPA and reach `promote-to-deployment-repo`. Apply the same change on GitHub `v2-main` and tenant GitLab `main` for all three apps. |
 
+## ADR-077 — Dev Spaces factory links on Lightwell MRs
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-03 |
+| **Title** | Student can open every Lightwell MR in Dev Spaces via factory URL; workspace includes Java + OpenCode/LLM |
+| **Context** | Students should be able to open Renovate bump MRs and adapt-plan fix MRs in OpenShift Dev Spaces. GitLab CE has no first-party “Try in Web IDE” action (unlike GitHub’s `try-in-web-ide`). Dev Spaces documents factory URLs with GitLab `/-/tree/<branch>`. ADR-072 already creates a DevWorkspace only on adapt **re-fail**; pre-creating workspaces for every MR would burn cluster capacity. |
+| **Decision** | (1) Renovate MR bodies include a factory URL via intake `prBodyNotes` (`FACTORY_BASE` + Renovate `{{{branchName}}}`). (2) PaC `report-validation` adds the same section (if missing) and posts commit status `devspaces/open`; adapt-plan `mr-create` / `DEVSPACES_FACTORY_BASE` appends it on fix MRs. (3) Do **not** eagerly create a DevWorkspace for every MR — keep eager DevWorkspace for ADR-072 re-fail only (factory stays on-demand). (4) Each Acme app ships `devfile.yaml` (UDI Java/Maven + OpenCode install/configure postStart). (5) Tenant Job mirrors `opencode-llm` + OpenCode config into `devspaces-{guid}` as Che workspace env mounts. (6) Tenant Job registers a GitLab OAuth application and writes `gitlab-oauth-{guid}` into `openshift-devspaces` for private-repo clones. |
+| **Consequences** | Factory links work without burning cluster capacity. LLM/OpenCode in-IDE needs the inject/sync Jobs and a rebuilt `sdlc-opencode` image for adapt-plan `gitlab_api`/`SKILL` changes. Relates to [ADR-072](#adr-072--dev-spaces-on-adapt-plan-re-failure). Handoff **00aj**. |
+| **Status** | Done |
+
 ## Mapping to HANDOFF.md
 
 | Handoff theme | ADR |
@@ -850,6 +861,7 @@ Copy and fill for each new decision:
 | Acme app seeds from `v2-main` | ADR-074 |
 | OpenCode image from `lw-sdlc-opencode` `v2-main` | ADR-075 |
 | Syft OCI auth on push SBOM | ADR-076 |
+| Dev Spaces factory links on Lightwell MRs | ADR-077 |
 | No Lightwell credentials / inject later | ADR-001 |
 | Dashboard off by default | ADR-002 |
 | EDA JTs per org | ADR-003 |
