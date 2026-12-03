@@ -8,7 +8,7 @@ same change.
 - **HANDOFF.md** — short operational list (what’s done / next / gotchas).
 - **ADR.md** — why we chose it (context, decision, consequences).
 
-Last synced with HANDOFF: 2026-12-02 (lw-sdlc-opencode image from v2-main)
+Last synced with HANDOFF: 2026-12-03 (syft OCI auth on push SBOM)
 
 ---
 
@@ -828,6 +828,16 @@ Copy and fill for each new decision:
 | **Decision** | Use the branch name everywhere for this image: `opencodeImage.gitRef: v2-main`, `opencodeImage.tag: v2-main`, tenant `sdlc.opencodeImageTag: v2-main`, and the `_helpers.tpl` default. No commit SHA tags for `sdlc-opencode` on the Tekton path. |
 | **Consequences** | `oc start-build` / sync Job clones `v2-main` and publishes `sdlc-opencode:v2-main`. Rebuilds move the floating tag; tenants pull the branch tip without chart SHA churn. Historical ADRs may still mention old `sha-*` pins. Do not point the BuildConfig back at `main` while the demo is on the Tekton path. |
 
+## ADR-076 — Syft on `build-push-to-main` uses Nexus OCI dockerconfig
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-03 |
+| **Title** | `generate-upload-sbom` must authenticate to Nexus OCI like buildah |
+| **Context** | After a green benefits merge on `2tj57`, `build-push-to-main` failed in `generate-upload-sbom`: `syft registry:nexus-oci-…` returned `UNAUTHORIZED`. `build-image` (buildah) succeeded because it mounts workspace `docker-credentials` (`nexus-push-credentials`). The syft step did not. |
+| **Decision** | In each Acme app’s `.tekton/build-push-to-main.yaml`, bind `docker-credentials` into `generate-upload-sbom`, copy `.dockerconfigjson` to `$DOCKER_CONFIG/config.json`, then run syft. Keep using the image reference already pushed by buildah. |
+| **Consequences** | Push pipelines can upload CycloneDX to TPA and reach `promote-to-deployment-repo`. Apply the same change on GitHub `v2-main` and tenant GitLab `main` for all three apps. |
+
 ## Mapping to HANDOFF.md
 
 | Handoff theme | ADR |
@@ -839,6 +849,7 @@ Copy and fill for each new decision:
 | wire-transfer org.json junction fixture | ADR-073 |
 | Acme app seeds from `v2-main` | ADR-074 |
 | OpenCode image from `lw-sdlc-opencode` `v2-main` | ADR-075 |
+| Syft OCI auth on push SBOM | ADR-076 |
 | No Lightwell credentials / inject later | ADR-001 |
 | Dashboard off by default | ADR-002 |
 | EDA JTs per org | ADR-003 |

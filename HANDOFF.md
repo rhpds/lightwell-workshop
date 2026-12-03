@@ -8,6 +8,8 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
+Last updated: 2026-12-03 (reset-demo-repos also clears Tekton runs + Snow)
+Last updated: 2026-12-03 (syft OCI auth on push SBOM; intake platform owner in CM/reset helper)
 Last updated: 2026-12-02 (sdlc-opencode gitRef+tag → v2-main, no SHA pins; ADR-075)
 Last updated: 2026-12-02 (Acme appSeeds sourceRef → v2-main; ADR-074)
 Last updated: 2026-12-02 (wire-transfer org.json adapt-plan junction fixture; ADR-073)
@@ -31,6 +33,19 @@ Last updated: 2026-11-19 (Module 3 procedural restructure; Antora build verified
 | PR failure adapt-plan (plan → `/approve-plan`|`/tweak-plan` → apply; Dev Spaces on re-fail) | OpenSpec [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/) · [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction) · [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure) · E2E `qa-automation/test-adapt-plan-flow.sh` · agent/runner in `rhpds/lw-sdlc-opencode` |
 
 ## Recently done
+
+- **Demo reset covers Snow + Tekton (3 Dec).**
+  `remediation-helper/reset-demo-repos.sh` now also deletes RenovateJobs,
+  wipes `build-<guid>` PipelineRuns/TaskRuns (after webhook settle), and
+  resets Snow mock `/data/state.json` to seed fixtures.
+
+- **Push SBOM syft OCI auth (3 Dec).** `generate-upload-sbom` pulled
+  `registry:…` without the `nexus-push-credentials` dockerconfig →
+  `UNAUTHORIZED` after a green merge. All three Acme `.tekton/build-push-to-main.yaml`
+  now mount `docker-credentials` into that task and set `DOCKER_CONFIG`.
+  `reset-demo-repos.sh` aligned to `v2-main` + `remediation_owner=platform`.
+  Intake ConfigMap already comes from `files/lightwell_intake.py` (`platform`|`ao`);
+  re-apply CM on live tenants if Argo is out of date.
 
 - **OpenCode image from `lw-sdlc-opencode` `v2-main` (2 Dec, ADR-075).**
   `gitRef`, ImageStream `tag`, tenant `opencodeImageTag`, and helper

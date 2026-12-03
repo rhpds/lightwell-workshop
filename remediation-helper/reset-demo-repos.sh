@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Reset tenant Acme GitLab apps to their upstream GitHub seed state so Path 2
-# (AO) demos can be re-run. Mirrors create-gitlab-tenant seed_app: clone GitHub
-# → inject .lightwell/policy.json → force-push main → close leftover MRs /
-# delete update-artifact-* branches.
+# Reset a tenant for another Tekton remediation demo.
+#   1. Re-seed acme-<guid>/* from GitHub (policy inject, close MRs, prune branches)
+#   2. Delete RenovateJobs so leftover schedules do not open new MRs
+#   3. Wipe Tekton PipelineRuns/TaskRuns in build-<guid>
+#   4. Reset Snow mock to seed fixtures (drop Lightwell tickets)
 #
 # Usage:
 #   ./reset-demo-repos.sh <guid>
@@ -22,7 +23,7 @@ ONLY_APP=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -h|--help)
-      sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     --dry-run) DRY_RUN=true ;;
@@ -63,10 +64,12 @@ GROUP="acme-${GUID}"
 DEFAULT_BRANCH="${DEFAULT_BRANCH:-main}"
 
 # name|sourceRepo|sourceRef|policy_json
+# sourceRef matches bootstrap-tenant gitlab.appSeeds (ADR-074). remediation_owner
+# platform|ao are both accepted by lightwell_intake.py (ao = legacy alias).
 APPS=(
-  "wire-transfer-svc|https://github.com/redhat-ads-tech/wire-transfer-svc.git|main|{\"remediation_owner\":\"ao\",\"approval\":\"needs_approval\",\"riskClass\":\"HIGH\",\"riskRationale\":\"Payment-critical / PCI-scoped system — requires human review\"}"
-  "benefits-mgmt-app|https://github.com/redhat-ads-tech/benefits-mgmt-app.git|main|{\"remediation_owner\":\"ao\",\"approval\":\"auto_approve\",\"riskClass\":\"LOW\",\"riskRationale\":\"Internal HR application — no regulated data\"}"
-  "report-generator-app|https://github.com/redhat-ads-tech/report-generator-app.git|main|{\"remediation_owner\":\"renovate\",\"riskClass\":\"LOW\",\"riskRationale\":\"Internal reporting tool — no regulated data\"}"
+  "wire-transfer-svc|https://github.com/redhat-ads-tech/wire-transfer-svc.git|v2-main|{\"remediation_owner\":\"platform\",\"approval\":\"needs_approval\",\"riskClass\":\"HIGH\",\"riskRationale\":\"Payment-critical / PCI-scoped system — requires human review\"}"
+  "benefits-mgmt-app|https://github.com/redhat-ads-tech/benefits-mgmt-app.git|v2-main|{\"remediation_owner\":\"platform\",\"approval\":\"auto_approve\",\"riskClass\":\"LOW\",\"riskRationale\":\"Internal HR application — no regulated data\"}"
+  "report-generator-app|https://github.com/redhat-ads-tech/report-generator-app.git|v2-main|{\"remediation_owner\":\"renovate\",\"riskClass\":\"LOW\",\"riskRationale\":\"Internal reporting tool — no regulated data\"}"
 )
 
 GITLAB_HOST="$(oc get route gitlab -n "${GITLAB_NS}" -o jsonpath='{.spec.host}' 2>/dev/null || true)"
@@ -226,10 +229,89 @@ reset_app() {
   echo "  OK — ${project_path} reset to upstream ${source_ref}"
 }
 
+BUILD_NS="build-${GUID}"
+SNOW_NS="snow-${GUID}"
+RENOVATE_NS="user-${GUID}-renovate"
+
+# Strip Tekton finalizers then delete so Chains/Results cannot hang the wipe.
+clean_tekton_runs() {
+  local kind name
+  echo ""
+  echo "════════════════════════════════════════════════════════════"
+  echo " Clean Tekton runs in ${BUILD_NS}"
+  echo "════════════════════════════════════════════════════════════"
+  if ! oc get ns "${BUILD_NS}" >/dev/null 2>&1; then
+    echo "  WARN: namespace ${BUILD_NS} missing — skip"
+    return 0
+  fi
+  if [[ "${DRY_RUN}" == true ]]; then
+    echo "  (dry-run) would delete:"
+    oc get pipelinerun,taskrun -n "${BUILD_NS}" --no-headers 2>/dev/null || echo "  (none)"
+    return 0
+  fi
+  for kind in pipelinerun taskrun; do
+    while read -r name; do
+      [[ -z "${name}" ]] && continue
+      oc patch "${kind}" "${name}" -n "${BUILD_NS}" --type=json \
+        -p='[{"op":"remove","path":"/metadata/finalizers"}]' >/dev/null 2>&1 || true
+    done < <(oc get "${kind}" -n "${BUILD_NS}" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null)
+  done
+  oc delete pipelinerun,taskrun --all -n "${BUILD_NS}" --force --grace-period=0 >/dev/null 2>&1 || true
+  echo "  OK — PipelineRuns/TaskRuns cleared in ${BUILD_NS}"
+}
+
+clean_renovate_jobs() {
+  echo ""
+  echo "════════════════════════════════════════════════════════════"
+  echo " Clean RenovateJobs in ${RENOVATE_NS}"
+  echo "════════════════════════════════════════════════════════════"
+  if ! oc get ns "${RENOVATE_NS}" >/dev/null 2>&1; then
+    echo "  WARN: namespace ${RENOVATE_NS} missing — skip"
+    return 0
+  fi
+  if [[ "${DRY_RUN}" == true ]]; then
+    echo "  (dry-run) would delete:"
+    oc get renovatejob -n "${RENOVATE_NS}" --no-headers 2>/dev/null || echo "  (none)"
+    return 0
+  fi
+  oc delete renovatejob --all -n "${RENOVATE_NS}" --wait=false >/dev/null 2>&1 || true
+  oc delete pod --all -n "${RENOVATE_NS}" --force --grace-period=0 >/dev/null 2>&1 || true
+  echo "  OK — RenovateJobs cleared in ${RENOVATE_NS}"
+}
+
+# Drop persisted incidents so snow-mock reloads in-code seed fixtures (no Lightwell tickets).
+clean_snow() {
+  local pod
+  echo ""
+  echo "════════════════════════════════════════════════════════════"
+  echo " Reset Snow mock in ${SNOW_NS}"
+  echo "════════════════════════════════════════════════════════════"
+  if ! oc get ns "${SNOW_NS}" >/dev/null 2>&1; then
+    echo "  WARN: namespace ${SNOW_NS} missing — skip"
+    return 0
+  fi
+  if [[ "${DRY_RUN}" == true ]]; then
+    echo "  (dry-run) would rm /data/state.json and restart snow-mock"
+    return 0
+  fi
+  pod="$(oc get pod -n "${SNOW_NS}" -l app=snow-mock -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+  if [[ -z "${pod}" ]]; then
+    echo "  WARN: no snow-mock pod — skip"
+    return 0
+  fi
+  oc exec -n "${SNOW_NS}" "${pod}" -- sh -c 'rm -f /data/state.json /data/state.json.tmp' >/dev/null 2>&1 || true
+  oc delete pod -n "${SNOW_NS}" -l app=snow-mock --wait=true >/dev/null
+  oc wait -n "${SNOW_NS}" --for=condition=ready pod -l app=snow-mock --timeout=120s >/dev/null
+  echo "  OK — Snow state cleared; seed fixtures restored"
+}
+
 echo "Tenant guid: ${GUID}"
 echo "GitLab:      ${GITLAB_HOST}"
 echo "Group:       ${GROUP}"
 [[ "${DRY_RUN}" == true ]] && echo "Mode:        DRY-RUN"
+
+# Drop leftover Renovate schedules before re-seeding so they cannot race a new MR.
+clean_renovate_jobs
 
 for entry in "${APPS[@]}"; do
   IFS='|' read -r name repo ref policy <<<"${entry}"
@@ -239,6 +321,17 @@ for entry in "${APPS[@]}"; do
   reset_app "${name}" "${repo}" "${ref}" "${policy}"
 done
 
+# Force-push often retriggers PaC; wait briefly then wipe runs (and any late jobs).
+if [[ "${DRY_RUN}" != true ]]; then
+  echo ""
+  echo "Waiting for webhook-triggered PipelineRuns to appear…"
+  sleep 8
+fi
+clean_tekton_runs
+clean_renovate_jobs
+clean_snow
+
 echo ""
-echo "Done. Acme apps match GitHub seed + .lightwell/policy.json."
-echo "Re-run Path 2 with:  ./trigger-nexus-webhook.sh ${GUID} needs-approval"
+echo "Done. Repos + Tekton runs + Snow are reset for a fresh remediation demo."
+echo "Start again with:"
+echo "  GUID=${GUID} ./publish-remediation.sh <group:artifact:version> rhlw-XXXXX \"<label>\""

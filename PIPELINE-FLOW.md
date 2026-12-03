@@ -293,9 +293,12 @@ Publish a remediated GAV so Nexus fires the intake webhook:
 
 ```bash
 cd remediation-helper
-./reset-demo-repos.sh <guid>
+./reset-demo-repos.sh <guid>   # GitLab seed + RenovateJobs + Tekton runs + Snow
 GUID=<guid> ./publish-remediation.sh <group:artifact:version> rhlw-XXXXX "<label>"
 ```
+
+`reset-demo-repos.sh` also wipes `build-<guid>` PipelineRuns/TaskRuns and
+resets Snow mock to seed tickets (no leftover Lightwell incidents).
 
 That upload is what fires Nexus → `lightwell-intake`. Do not use
 `trigger-nexus-webhook.sh` for demos; it is testing-only when Nexus→webhook
@@ -319,24 +322,26 @@ restamped upstream jar will not exercise the nesting hard-stop.
 ## Student path after Nexus remediation trigger
 
 What a student does **after** a `.rhlw` artifact lands in Nexus and intake has
-started. Platform steps (0) are automatic; student steps start at (1).
+started. Platform step (0) is automatic; student steps start at (1). Each row
+lists the action and where to look.
 
 Fixture for the red path: [ADR-073](ADR.md#adr-073--wire-transfer-orgjson-adapt-plan-junction-fixture)
-(`wire-transfer-svc` + `org.json` nesting hard-stop). Benefits / clean bumps
-still take the green merge path and skip (4)–(7).
+(`wire-transfer-svc` + `org.json` nesting hard-stop).
 
-| # | Who | Action |
-|---|-----|--------|
-| 0 | Platform | Nexus `component CREATED` → `lightwell-intake` Succeeded → SNOW parent + child → RenovateJob for platform-owned hits |
-| 1 | Student | Confirm intake in `build-{guid}` and open the Snow parent / `wire-transfer-svc` child |
-| 2 | Student | Wait for the Renovate MR on `acme-{guid}/wire-transfer-svc` (pom bump only; schedule can take a few minutes) |
-| 3 | Student | Watch `build-pull-request` go **red** — validation table shows failed integration tests (`SwiftMessageParserIT` pathological depth / nesting 512). Merge stays blocked |
-| 4 | Student | Open the adapt-plan GitLab issue (Proposal + Tasks, label `lightwell-adapt-plan`) |
-| 5 | Student | Comment **`/approve-plan`** on the issue (or `/tweak-plan …` to steer) |
-| 6 | Student | Wait for the fix MR (`Closes #…`, code/tests under `src/main` / `src/test` only — never `pom.xml`) and its PaC run |
-| 7 | Student | Review evidence: green validation table (or Dev Spaces factory link if the adapt branch fails again — ADR-072) |
-| 8 | Student | Merge the fix MR and the bump MR so `main` has both the dependency and the adaptations |
-| 9 | Student | Watch `build-push-to-main` → Argo `acme-apps-{guid}` Healthy → Snow child/parent resolve |
+| # | Student action | Where |
+|---|---------------|--------|
+| **0** | *(Platform — no student action)* Nexus publish → `lightwell-intake` Succeeded → SNOW parent/child → RenovateJob | — |
+| **1** | Confirm intake Succeeded; open SNOW parent and the `wire-transfer-svc` child | OpenShift Pipelines → `build-{guid}`; Snow mock |
+| **2** | Wait for the Renovate MR (pom bump only; can take a few minutes on the `*/5` schedule) | GitLab → `acme-{guid}/wire-transfer-svc` |
+| **3** | Open that MR; watch `build-pull-request` go **red** (validation table: failed ITs / nesting 512). Do **not** merge | GitLab MR + Pipelines `build-{guid}` |
+| **4** | Open the adapt-plan issue (Proposal + Tasks, label `lightwell-adapt-plan`) | GitLab → Issues |
+| **5** | On the **issue** (not the MR), comment **`/approve-plan`** (or `/tweak-plan …`) | GitLab issue note |
+| **6** | Wait for the fix MR (`Closes #…`; changes only under `src/main` / `src/test`) and its PaC run | GitLab MRs + Pipelines |
+| **7** | Check evidence: green validation table — or, if the adapt branch fails again, open the Dev Spaces factory link on the issue/MR | GitLab MR / Dev Spaces |
+| **8** | Merge the **fix MR**, then the **bump MR** (dependency + adaptations both on `main`) | GitLab |
+| **9** | Watch `build-push-to-main` Succeeded → Argo `acme-apps-{guid}` Healthy → SNOW child/parent resolve | Pipelines + Argo CD + Snow |
+
+Green bumps (e.g. benefits) skip steps **4–7**: red never happens → merge after green PaC → same step **9**.
 
 ### Where the student looks
 

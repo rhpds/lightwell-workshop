@@ -9,16 +9,21 @@ part of this path.
 | Script | Purpose |
 |--------|---------|
 | [`publish-remediation.sh`](publish-remediation.sh) | Upload a `.rhlw` GAV to Nexus (fires `lightwell-intake`) |
-| [`reset-demo-repos.sh`](reset-demo-repos.sh) | Re-seed `acme-<guid>/*` from GitHub + policy |
+| [`reset-demo-repos.sh`](reset-demo-repos.sh) | Full demo reset: re-seed GitLab apps, clear RenovateJobs, wipe Tekton runs, restore Snow seed tickets |
 | [`trigger-nexus-webhook.sh`](trigger-nexus-webhook.sh) | **Testing only** — synthetic CREATED when Nexus→webhook wiring is broken |
 
 ## Start a remediation
 
 ```bash
 cd remediation-helper
-./reset-demo-repos.sh <guid>
+./reset-demo-repos.sh <guid>   # repos + RenovateJobs + Tekton runs + Snow
 GUID=<guid> ./publish-remediation.sh <group:artifact:version> rhlw-XXXXX "<label>"
 ```
+
+`reset-demo-repos.sh` force-pushes GitHub `v2-main` into each app’s GitLab
+`main`, then clears `build-<guid>` PipelineRuns/TaskRuns (after a short wait
+for PaC webhooks), deletes RenovateJobs in `user-<guid>-renovate`, and resets
+Snow mock state so only seed incidents remain.
 
 That upload is what fires Nexus → `lightwell-intake` (TPA blast radius →
 RenovateJob → PaC). See [PIPELINE-FLOW.md](../PIPELINE-FLOW.md).
