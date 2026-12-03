@@ -8,6 +8,8 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
+Last updated: 2026-12-04 (ADR-080 OpenCode image JDK 17 + Maven for adapt-plan verify)
+Last updated: 2026-12-04 (ADR-079 remIQ adapt-plan issue + rgctl + apply status notes)
 Last updated: 2026-12-03 (ADR-078 PaC custom-console → OpenShift Console)
 Last updated: 2026-12-03 (ADR-077 acme-labs lives in user-{guid}-devspaces)
 Last updated: 2026-12-03 (ADR-077 acme-labs che-code contribution; CDE URL /user-{guid}/acme-labs/)
@@ -39,6 +41,19 @@ Last updated: 2026-11-19 (Module 3 procedural restructure; Antora build verified
 | PR failure adapt-plan (plan → `/approve-plan`|`/tweak-plan` → apply; Dev Spaces on re-fail) | OpenSpec [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/) · [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction) · [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure) · E2E `qa-automation/test-adapt-plan-flow.sh` · agent/runner in `rhpds/lw-sdlc-opencode` |
 
 ## Recently done
+
+- **OpenCode image JDK 17 + Maven (4 Dec, ADR-080).** `sdlc-opencode` installs
+  `openjdk17-jdk` + `maven` so adapt-plan apply can `mvn verify`. Adapt
+  Sandboxes get tenant Nexus `MAVEN_MIRROR_URL` + 3Gi limit. Rebuild image
+  and refresh live `adapt-plan` Pipeline after chart sync.
+  → [ADR-080](ADR.md#adr-080--opencode-image-includes-jdk-17--maven)
+
+- **remIQ adapt-plan + rgctl (4 Dec, ADR-079).** Plan issues use Coolstore-style
+  remIQ sections with exact Failsafe failures; remiq skills vendored into
+  `lw-sdlc-opencode`; image installs rgctl. `/approve-plan` posts start notes on
+  issue + Renovate MR; agent posts status when the fix MR lands. Rebuild
+  `sdlc-opencode` and push Acme `.tekton` for `test_failures[]`.
+  → [ADR-079](ADR.md#adr-079--remiq-shaped-adapt-plan--rgctl-knowledge-graph)
 
 - **PaC GitLab pipeline links → OpenShift Console (3 Dec, ADR-078).**
   Empty `custom-console-*` / `tekton-dashboard-url` made status links

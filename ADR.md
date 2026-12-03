@@ -849,6 +849,28 @@ Copy and fill for each new decision:
 | **Consequences** | One warm workspace per tenant. Branch switch is documented, not automatic. Depends on GitLab PAT/OAuth for clones and on the in-cluster dashboard editor URI for che-code. App DevFiles must keep `projects:`. Relates to [ADR-072](#adr-072--dev-spaces-on-adapt-plan-re-failure). |
 | **Status** | Done |
 
+## ADR-079 — remIQ-shaped adapt-plan + rgctl knowledge graph
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-04 |
+| **Title** | Adapt-plan issues follow remIQ Coolstore format; apply uses rgctl + status notes |
+| **Context** | Plan issues were a thin Failure/Proposal/Tasks stub without exact Failsafe details. remIQ ([sshaaf/remiq](https://github.com/sshaaf/remiq), Coolstore issue style) already produces Verdict / call sites / OpenSpec tasks / approval gate, and uses [rgctl](https://rgctl.io) for the knowledge graph. Apply after `/approve-plan` also exited without durable status on the issue or Renovate MR. |
+| **Decision** | (1) `report-validation` attaches `test_failures[]` (classname, name, message, stacktrace) to the failure bundle. (2) `MODE=plan` writes a remIQ-shaped GitLab issue (labels `lightwell-adapt-plan,remiq`) matching the Coolstore template, including exact test failures. (3) Vendor remiq skills into `lw-sdlc-opencode` and install `rgctl` (+ remiq wrapper) in the OpenCode image; adapt-plan agent must `rgctl discover .` before edits. (4) On `/approve-plan`|/`tweak-plan`, the runner immediately `issue-note` + `mr-note` that apply has started; the agent posts status notes (fix MR URL or findings) when done. |
+| **Consequences** | Requires rebuilding `sdlc-opencode` and re-seeding Acme `.tekton/build-pull-request.yaml`. Plan issues get larger bodies. Apply still must not edit `pom.xml`. Extends ADR-070. |
+| **Status** | Done |
+
+## ADR-080 — OpenCode image includes JDK 17 + Maven
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-04 |
+| **Title** | Bake OpenJDK 17 and Maven into `sdlc-opencode` for adapt-plan `mvn verify` |
+| **Context** | After `/approve-plan`, the adapt-plan agent edits Acme sources then must run `mvn verify`. The Alpine OpenCode image had no JDK/Maven, so apply skipped verification and opened fix MRs untested. PaC already builds with `ubi9/openjdk-17`. |
+| **Decision** | Install `openjdk17-jdk` + `maven` in `lw-sdlc-opencode/container/Dockerfile` (`JAVA_HOME=/usr/lib/jvm/default-jvm`, local repo under `/tmp/.m2`). Ephemeral adapt-plan Sandboxes get `MAVEN_MIRROR_URL=http://nexus.lightwell-nexus-{guid}.svc:8081/repository/maven-public` and 3Gi limit so apply can resolve `.rhlw` artifacts the same way PaC does. |
+| **Consequences** | Image grows (~200MB+). Apply Sandboxes need cluster DNS to tenant Nexus. Extends ADR-079 / ADR-013. |
+| **Status** | Done |
+
 ## ADR-078 — PaC status links use OpenShift Console
 
 | Field | Content |
@@ -874,6 +896,8 @@ Copy and fill for each new decision:
 | Syft OCI auth on push SBOM | ADR-076 |
 | Dev Spaces factory links on Lightwell MRs | ADR-077 |
 | PaC GitLab links → OpenShift Console | ADR-078 |
+| remIQ-shaped adapt-plan + rgctl | ADR-079 |
+| OpenCode image JDK 17 + Maven | ADR-080 |
 | No Lightwell credentials / inject later | ADR-001 |
 | Dashboard off by default | ADR-002 |
 | EDA JTs per org | ADR-003 |

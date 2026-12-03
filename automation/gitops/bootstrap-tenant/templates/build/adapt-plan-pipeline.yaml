@@ -163,6 +163,8 @@ spec:
                                 optional: true
                           - name: LIGHTWELL_GUID
                             value: "${GUID}"
+                          - name: MAVEN_MIRROR_URL
+                            value: "http://nexus.lightwell-nexus-${GUID}.svc:8081/repository/maven-public"
                           - name: OPENAI_API_KEY
                             valueFrom:
                               secretKeyRef:
@@ -196,6 +198,13 @@ spec:
                                 name: adapt-plan-opencode-config
                                 key: OPENCODE_CONFIG_CONTENT
                                 optional: true
+                        resources:
+                          requests:
+                            cpu: "250m"
+                            memory: 1Gi
+                          limits:
+                            cpu: "2"
+                            memory: 3Gi
                         volumeMounts:
                           - name: tmp-home
                             mountPath: /tmp
