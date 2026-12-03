@@ -75,7 +75,8 @@ remediation fired nothing and the whole agentic path had no entry point.
 {{- end -}}
 
 {{- define "bootstrap-tenant.devspacesNamespace" -}}
-{{- .Values.sdlc.adaptPlan.devspaces.namespace | default (printf "devspaces-%s" .Values.guid) -}}
+{{- /* Che only lists/opens workspaces in the per-user ns (<username>-devspaces). */ -}}
+{{- .Values.sdlc.adaptPlan.devspaces.namespace | default (printf "user-%s-devspaces" .Values.guid) -}}
 {{- end -}}
 
 {{- define "bootstrap-tenant.adaptPlanNoteWebhookUrl" -}}
@@ -90,14 +91,11 @@ remediation fired nothing and the whole agentic path had no entry point.
 {{- .Values.sdlc.adaptPlan.devspaces.workspaceName | default "acme-labs" -}}
 {{- end -}}
 
-{{/* Dashboard IDE URL for the pre-warmed workspace (ADR-077).
-     Vanity /user-{guid}/{name}/ only routes DWs in the user namespace;
-     acme-labs lives in Devspaces-{guid}, so use #/ide/<ns>/<name>. */}}
+{{/* Che CDE URL for the pre-warmed workspace in user-{guid}-devspaces (ADR-077). */}}
 {{- define "bootstrap-tenant.devspacesExistingUrl" -}}
 {{- $base := include "bootstrap-tenant.devspacesFactoryBase" . -}}
-{{- $ns := include "bootstrap-tenant.devspacesNamespace" . -}}
 {{- $name := include "bootstrap-tenant.devspacesWorkspaceName" . -}}
-{{- printf "%s/dashboard/#/ide/%s/%s" $base $ns $name -}}
+{{- printf "%s/user-%s/%s/3100/" $base .Values.guid $name -}}
 {{- end -}}
 
 

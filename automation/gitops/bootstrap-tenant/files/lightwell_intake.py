@@ -117,25 +117,25 @@ def factory_url(
 ) -> str:
     """Open the pre-warmed Acme Dev Spaces workspace (ADR-077).
 
-    Uses the dashboard IDE deep-link for the GitOps DevWorkspace in
-    Devspaces-{guid}. Vanity /user-{guid}/{name}/ only works in the user
-    namespace. Branch checkout stays a documented command in the MR body.
+    Uses the Che CDE URL for the GitOps DevWorkspace in user-{guid}-devspaces.
+    Branch checkout stays a documented command in the MR body.
     """
     base = (factory_base or "").rstrip("/")
     name = (workspace_name or "acme-labs").strip() or "acme-labs"
     guid = ""
     ns = (workspace_ns or "").strip()
-    if ns.startswith("devspaces-") and len(ns) > 10:
+    if ns.startswith("user-") and ns.endswith("-devspaces"):
+        guid = ns[len("user-") : -len("-devspaces")]
+    elif ns.startswith("devspaces-") and len(ns) > 10:
         guid = ns[len("devspaces-") :]
     if not guid and group:
         g = group.strip("/").split("/")[-1]
         if g.startswith("acme-") and len(g) > 5:
             guid = g[5:]
-    if not ns and guid:
-        ns = f"devspaces-{guid}"
-    if not base or not ns or not name:
+    if not base or not guid or not name:
         return ""
-    return f"{base}/dashboard/#/ide/{ns}/{name}"
+    # Che Code listens on tools/3100; bare /user/.../acme-labs/ does not open the IDE.
+    return f"{base}/user-{guid}/{name}/3100/"
 
 
 def _pr_body(

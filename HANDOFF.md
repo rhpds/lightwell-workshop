@@ -8,6 +8,7 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
+Last updated: 2026-12-03 (ADR-077 acme-labs lives in user-{guid}-devspaces)
 Last updated: 2026-12-03 (ADR-077 acme-labs che-code contribution; CDE URL /user-{guid}/acme-labs/)
 Last updated: 2026-12-03 (ADR-077 MR links → dashboard IDE deep-link; drop factory ?existing=)
 Last updated: 2026-12-03 (ADR-077 DevFile projects+checkoutFrom; seed rewrites GitLab origin)
@@ -41,7 +42,7 @@ Last updated: 2026-11-19 (Module 3 procedural restructure; Antora build verified
 - **Dev Spaces `acme-labs` needs che-code contribution (3 Dec, ADR-077).**
   Without `spec.contributions` → che-code, Traefik routers stay empty and
   the UI shows “Failed to fetch Devfile”. MR links use
-  `…/user-{guid}/acme-labs/`.
+  `…/user-{guid}/acme-labs/3100/`.
   → [ADR-077](ADR.md#adr-077--dev-spaces-factory-links-on-lightwell-mrs)
 
 - **Dev Spaces DevFile `projects:` + seed origin rewrite (3 Dec, ADR-077).**

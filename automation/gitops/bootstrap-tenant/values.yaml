@@ -218,12 +218,11 @@ sdlc:
     timeoutSec: 1800
     devspaces:
       enabled: true
-      namespace: "" # default devspaces-{guid}
+      namespace: "" # default user-{guid}-devspaces (Che user ns)
       # Factory URL host from CheCluster status.cheURL; override if Route differs.
       factoryBaseUrl: ""
       # Pre-warmed multi-repo DevWorkspace name (Java + OpenCode, all three Acme apps on main).
-      # MR links use dashboard IDE deep-link /dashboard/#/ide/<ns>/<workspaceName>
-      # (not factory ?existing= — that conflicts with leftover same-repo DWs).
+      # MR links use CDE IDE URL /user-{guid}/acme-labs/3100/ (Che Code port).
       workspaceName: acme-labs
       prewarm: true
 
