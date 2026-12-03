@@ -186,6 +186,8 @@ spec:
                                 key: token
                           - name: DEVSPACES_FACTORY_BASE
                             value: {{ include "bootstrap-tenant.devspacesFactoryBase" . | quote }}
+                          - name: DEVSPACES_WORKSPACE_NAME
+                            value: {{ include "bootstrap-tenant.devspacesWorkspaceName" . | quote }}
                           - name: OPENCODE_CONFIG_CONTENT
                             valueFrom:
                               configMapKeyRef:

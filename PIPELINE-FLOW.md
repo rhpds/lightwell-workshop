@@ -217,7 +217,7 @@ Params: `bundle-json`, `run-id`, `mode` (default `plan`), `issue-iid`, `comment-
 | GitLab OAuth for Dev Spaces | `templates/build/devspaces-gitlab-oauth-job.yaml` → `openshift-devspaces/gitlab-oauth-{guid}` |
 | Note webhooks on seed apps | `templates/gitlab/job-create.yaml` (`note_events`) |
 | Dev Spaces operator + CheCluster | `automation/gitops/cluster/devspaces` (infra Application) |
-| Factory links on MRs (ADR-077) | Intake Renovate notes + PaC `devspaces/open` + adapt `mr-create`; app `devfile.yaml` |
+| Pre-warmed Dev Spaces (ADR-077) | `DevWorkspace/acme-labs` (3 apps on main); MR links `?existing=acme-labs` + checkout snippet |
 | Runner / agent | `lw-sdlc-opencode` — `scripts/adapt-plan-autonomous.sh`, agent `adapt-plan` |
 
 E2E reporter: `qa-automation/test-adapt-plan-flow.sh <guid>` (defaults to `mode=plan`).  

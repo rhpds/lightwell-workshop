@@ -221,6 +221,10 @@ sdlc:
       namespace: "" # default devspaces-{guid}
       # Factory URL host from CheCluster status.cheURL; override if Route differs.
       factoryBaseUrl: ""
+      # Pre-warmed multi-repo DevWorkspace name (Java + OpenCode, all three Acme apps on main).
+      # MR links use ?existing=<workspaceName> instead of a cold factory clone.
+      workspaceName: acme-labs
+      prewarm: true
 
   llm:
     # Shared RHDP MaaS gateway. AgnosticV overrides this with the per-tenant

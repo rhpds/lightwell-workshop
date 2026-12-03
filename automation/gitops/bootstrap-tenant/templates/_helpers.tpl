@@ -86,6 +86,21 @@ remediation fired nothing and the whole agentic path had no entry point.
 {{- .Values.sdlc.adaptPlan.devspaces.factoryBaseUrl | default (printf "https://devspaces.%s" .Values.deployer.domain) -}}
 {{- end -}}
 
+{{- define "bootstrap-tenant.devspacesWorkspaceName" -}}
+{{- .Values.sdlc.adaptPlan.devspaces.workspaceName | default "acme-labs" -}}
+{{- end -}}
+
+{{/* Open the pre-warmed multi-repo workspace (ADR-077). Anchor repo is the app the MR touches. */}}
+{{- define "bootstrap-tenant.devspacesExistingUrl" -}}
+{{- $base := include "bootstrap-tenant.devspacesFactoryBase" . -}}
+{{- $host := include "bootstrap-tenant.gitlabHost" . -}}
+{{- $group := include "bootstrap-tenant.gitlabGroup" . -}}
+{{- $app := .app | default "benefits-mgmt-app" -}}
+{{- $name := include "bootstrap-tenant.devspacesWorkspaceName" . -}}
+{{- printf "%s/#%s/%s/%s?existing=%s" $base $host $group $app $name -}}
+{{- end -}}
+
+
 {{- define "bootstrap-tenant.aapControllerUrl" -}}
 {{- end -}}
 

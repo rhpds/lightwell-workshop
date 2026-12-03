@@ -21,8 +21,10 @@ metadata:
 data:
   DEVSPACES_NS: {{ include "bootstrap-tenant.devspacesNamespace" . | quote }}
   FACTORY_BASE: {{ include "bootstrap-tenant.devspacesFactoryBase" . | quote }}
+  WORKSPACE_NAME: {{ include "bootstrap-tenant.devspacesWorkspaceName" . | quote }}
   GUID: {{ .Values.guid | quote }}
   GITLAB_WEB: {{ include "bootstrap-tenant.gitlabHost" . | quote }}
+  GITLAB_GROUP: {{ include "bootstrap-tenant.gitlabGroup" . | quote }}
 {{- if .Values.sdlc.llm.model }}
   OPENCODE_CONFIG_CONTENT: {{ dict "model" (printf "litellm/%s" .Values.sdlc.llm.model) "permission" .Values.sdlc.opencodePermission "provider" (dict "litellm" (dict "npm" "@ai-sdk/openai-compatible" "name" "LiteLLM" "options" (dict "baseURL" .Values.sdlc.llm.baseUrl "apiKey" "{env:OPENAI_API_KEY}") "models" (dict .Values.sdlc.llm.model (dict "name" .Values.sdlc.llm.model)))) | toJson | quote }}
 {{- end }}
@@ -125,6 +127,39 @@ subjects:
     name: sync-devspaces-llm
     namespace: {{ include "bootstrap-tenant.sdlcNamespace" . }}
 ---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sync-devspaces-llm-pat-{{ .Values.guid }}
+  namespace: build-{{ .Values.guid }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["gitlab-pac-token"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["adapt-plan-devspaces"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sync-devspaces-llm-pat-{{ .Values.guid }}
+  namespace: build-{{ .Values.guid }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sync-devspaces-llm-pat-{{ .Values.guid }}
+subjects:
+  - kind: ServiceAccount
+    name: sync-devspaces-llm
+    namespace: {{ include "bootstrap-tenant.sdlcNamespace" . }}
+---
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -153,11 +188,13 @@ spec:
               value: {{ include "bootstrap-tenant.opencodeLlmSecretName" . | quote }}
             - name: BUILD_NS
               value: build-{{ .Values.guid }}
+            - name: GITLAB_WEB
+              value: {{ include "bootstrap-tenant.gitlabHost" . | quote }}
           command: ["/bin/bash", "-c"]
           args:
             - |
               set -euo pipefail
-              echo "Syncing Dev Spaces LLM materials into ${DS_NS}"
+              echo "Syncing Dev Spaces LLM + Git materials into ${DS_NS}"
               if oc get secret "${LLM_SECRET}" -n "${SDLC_NS}" >/dev/null 2>&1; then
                 KEY=$(oc get secret "${LLM_SECRET}" -n "${SDLC_NS}" -o jsonpath='{.data.api_key}')
                 oc apply -f - <<EOF
@@ -195,5 +232,25 @@ spec:
                   che.eclipse.org/mount-as=env \
                   controller.devfile.io/mount-as=env --overwrite
                 echo "mirrored OPENCODE_CONFIG_CONTENT into ${DS_NS}"
+              fi
+              if oc get secret gitlab-pac-token -n "${BUILD_NS}" >/dev/null 2>&1; then
+                TOKEN=$(oc get secret gitlab-pac-token -n "${BUILD_NS}" -o jsonpath='{.data.token}' | base64 -d)
+                HOST="${GITLAB_WEB#https://}"
+                HOST="${HOST#http://}"
+                # DevWorkspace Operator project-clone reads secrets labelled
+                # controller.devfile.io/git-credential with key "credentials".
+                printf 'https://oauth2:%s@%s\n' "${TOKEN}" "${HOST}" > /tmp/credentials
+                oc create secret generic gitlab-git-credentials -n "${DS_NS}" \
+                  --from-file=credentials=/tmp/credentials \
+                  --dry-run=client -o yaml | oc apply -f -
+                oc label secret gitlab-git-credentials -n "${DS_NS}" \
+                  controller.devfile.io/git-credential=true \
+                  controller.devfile.io/watch-secret=true \
+                  app.kubernetes.io/part-of=che.eclipse.org \
+                  app.kubernetes.io/component=workspace-secret --overwrite
+                rm -f /tmp/credentials
+                echo "mirrored gitlab-pac-token -> ${DS_NS}/gitlab-git-credentials (git-credential)"
+              else
+                echo "WARN: ${BUILD_NS}/gitlab-pac-token missing; private clones may fail"
               fi
 {{- end }}

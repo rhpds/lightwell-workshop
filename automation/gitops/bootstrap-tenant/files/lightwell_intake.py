@@ -111,20 +111,34 @@ def factory_url(
     gitlab_web: str,
     group: str,
     app: str,
-    branch: str,
+    branch: str = "",
+    workspace_name: str = "acme-labs",
 ) -> str:
-    """Dev Spaces factory link for a GitLab project branch (ADR-077)."""
+    """Open the pre-warmed Acme Dev Spaces workspace (ADR-077).
+
+    Uses ?existing=<workspace> so the student reuses the GitOps-created
+    multi-repo workspace instead of a cold factory clone. Branch checkout is
+    documented separately in the MR body (factory URLs do not switch branches
+    inside an existing workspace).
+    """
     base = (factory_base or "").rstrip("/")
     host = (gitlab_web or "").rstrip("/")
     group = (group or "").strip("/")
     app = (app or "").strip("/")
-    branch = (branch or "").strip("/")
-    if not base or not host or not group or not app or not branch:
+    name = (workspace_name or "acme-labs").strip() or "acme-labs"
+    if not base or not host or not group or not app:
         return ""
-    return f"{base}/#{host}/{group}/{app}/-/tree/{branch}"
+    # Anchor on the app the MR touches; existing= selects the pre-warmed DW.
+    return f"{base}/#{host}/{group}/{app}?existing={name}"
 
 
-def _pr_body(risk_class: str, approval: str, factory: str = "") -> str:
+def _pr_body(
+    risk_class: str,
+    approval: str,
+    factory: str = "",
+    app: str = "",
+    branch: str = "{{{branchName}}}",
+) -> str:
     """Note Renovate renders once per upgrade.
 
     prBodyTemplate only inserts named sections (header, notes, footer). The
@@ -151,10 +165,16 @@ def _pr_body(risk_class: str, approval: str, factory: str = "") -> str:
         "```\n"
     ]
     if factory:
+        app_dir = app or "benefits-mgmt-app"
         parts.append(
             "\n## Open in Dev Spaces\n\n"
-            f"[Open this branch in OpenShift Dev Spaces]({factory})\n\n"
-            "On-demand workspace (Java/Maven + OpenCode). Nothing starts until you open the link.\n"
+            f"[Open the pre-warmed Acme workspace]({factory})\n\n"
+            "Workspace already has **wire-transfer-svc**, **benefits-mgmt-app**, and "
+            "**report-generator-app** on `main` with Java/Maven + OpenCode.\n\n"
+            "After it opens, checkout this MR branch:\n\n"
+            "```bash\n"
+            f"cd /projects/{app_dir} && git fetch origin && git checkout {branch}\n"
+            "```\n"
         )
     return "".join(parts)
 
@@ -172,6 +192,7 @@ def renovate_job(
     approval: str = "",
     factory_base: str = "",
     gitlab_web: str = "",
+    workspace_name: str = "acme-labs",
 ) -> dict:
     """RenovateJob that does not extend the upstream preset's registry URL."""
     factory = factory_url(
@@ -179,7 +200,7 @@ def renovate_job(
         gitlab_web,
         gitlab_group,
         app,
-        "{{{branchName}}}",
+        workspace_name=workspace_name,
     )
     config = {
         "onboarding": False,
@@ -214,7 +235,7 @@ def renovate_job(
         "packageRules": [{"matchPackageNames": ["com.acme.*:*"], "enabled": False}],
         "dockerfile": {"enabled": False},
         "github-actions": {"enabled": False},
-        "prBodyNotes": [_pr_body(risk_class, approval, factory)],
+        "prBodyNotes": [_pr_body(risk_class, approval, factory, app=app, branch="{{{branchName}}}")],
         "prBodyTemplate": "{{{notes}}}",
     }
     encoded = json.dumps(config)
@@ -406,6 +427,7 @@ def run_intake(
     nexus_host: str,
     nexus_password: str,
     factory_base: str = "",
+    workspace_name: str = "acme-labs",
 ) -> IntakeResult:
     gav = f"{group}:{artifact}:{version}"
     parent = snow_create(
@@ -455,6 +477,7 @@ def run_intake(
                 approval=str((app.policy or {}).get("approval") or ""),
                 factory_base=factory_base,
                 gitlab_web=gitlab_url,
+                workspace_name=workspace_name,
             )
         )
     return IntakeResult(True, parent, children, jobs, decision.comment)
@@ -492,6 +515,7 @@ def main() -> None:
         nexus_password=os.environ.get("NEXUS_ADMIN_PASSWORD")
         or kube_secret(os.environ["NEXUS_SECRET_NAMESPACE"], "nexus-admin-secret", "password"),
         factory_base=os.environ.get("FACTORY_BASE", ""),
+        workspace_name=os.environ.get("WORKSPACE_NAME", "acme-labs"),
     )
     for job in result.jobs:
         kube_apply_renovate_job(job)

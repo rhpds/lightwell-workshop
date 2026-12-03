@@ -101,22 +101,24 @@ class RenovateJobTest(unittest.TestCase):
             gav="org.apache.commons:commons-text:1.9.rhlw-00002",
             factory_base="https://devspaces.apps.example.com",
             gitlab_web="https://gitlab.example",
+            workspace_name="acme-labs",
         )
         body = json.loads(job["spec"]["renovateConfig"]["inline"])["prBodyNotes"][0]
         self.assertIn("Open in Dev Spaces", body)
         self.assertIn(
-            "https://devspaces.apps.example.com/#https://gitlab.example/acme-demo/benefits-mgmt-app/-/tree/{{{branchName}}}",
+            "https://devspaces.apps.example.com/#https://gitlab.example/acme-demo/benefits-mgmt-app?existing=acme-labs",
             body,
         )
+        self.assertIn("git checkout {{{branchName}}}", body)
         self.assertEqual(
             intake.factory_url(
                 "https://devspaces.example/",
                 "https://gitlab.example/",
                 "acme-g",
                 "wire-transfer-svc",
-                "lightwell/adapt-1-fix",
+                workspace_name="acme-labs",
             ),
-            "https://devspaces.example/#https://gitlab.example/acme-g/wire-transfer-svc/-/tree/lightwell/adapt-1-fix",
+            "https://devspaces.example/#https://gitlab.example/acme-g/wire-transfer-svc?existing=acme-labs",
         )
 
     def test_renovate_owner_produces_no_job(self):

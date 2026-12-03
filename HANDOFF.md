@@ -8,7 +8,7 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
-Last updated: 2026-12-03 (ADR-077 Dev Spaces factory links + Java/OpenCode workspace)
+Last updated: 2026-12-03 (ADR-077 pre-warmed acme-labs DevWorkspace + ?existing= MR links)
 Last updated: 2026-12-03 (reset-demo-repos also clears Tekton runs + Snow)
 Last updated: 2026-12-03 (syft OCI auth on push SBOM; intake platform owner in CM/reset helper)
 Last updated: 2026-12-02 (sdlc-opencode gitRef+tag → v2-main, no SHA pins; ADR-075)
@@ -35,13 +35,10 @@ Last updated: 2026-11-19 (Module 3 procedural restructure; Antora build verified
 
 ## Recently done
 
-- **Dev Spaces factory links on Lightwell MRs (3 Dec, ADR-077).**
-  Renovate `prBodyNotes` (intake `FACTORY_BASE` + `{{{branchName}}}`), PaC
-  `devspaces/open` commit status + MR description section, adapt-plan
-  `DEVSPACES_FACTORY_BASE` / `gitlab_api.py mr-create`, per-app `devfile.yaml`
-  (Java/Maven + OpenCode), LLM secret sync into `devspaces-{guid}`, and
-  GitLab OAuth Job → `openshift-devspaces/gitlab-oauth-{guid}`. Eager
-  DevWorkspace remains ADR-072 re-fail only.
+- **Dev Spaces pre-warmed `acme-labs` workspace (3 Dec, ADR-077).**
+  GitOps `DevWorkspace` with all three Acme apps on `main` + Java/OpenCode;
+  sync Job mounts LLM + git credentials; MR links use `?existing=acme-labs`
+  and a `git checkout <branch>` snippet (not cold factory clones).
   → [ADR-077](ADR.md#adr-077--dev-spaces-factory-links-on-lightwell-mrs)
 
 - **Demo reset covers Snow + Tekton (3 Dec).**

@@ -1,0 +1,161 @@
+{{- if and .Values.build.enabled .Values.sdlc.enabled (.Values.sdlc.adaptPlan.enabled | default true) (.Values.sdlc.adaptPlan.devspaces.enabled | default true) (.Values.sdlc.adaptPlan.devspaces.prewarm | default true) }}
+{{- $dsNs := include "bootstrap-tenant.devspacesNamespace" . -}}
+{{- $wsName := include "bootstrap-tenant.devspacesWorkspaceName" . -}}
+{{- $gitlab := include "bootstrap-tenant.gitlabHost" . -}}
+{{- $group := include "bootstrap-tenant.gitlabGroup" . -}}
+# Pre-warmed Acme lab workspace: three GitLab apps on main + Java/Maven + OpenCode.
+# MR links open this with ?existing= (ADR-077); students then checkout the MR branch.
+apiVersion: workspace.devfile.io/v1alpha2
+kind: DevWorkspace
+metadata:
+  name: {{ $wsName }}
+  namespace: {{ $dsNs }}
+  labels:
+    app.kubernetes.io/part-of: lightwell-adapt-plan
+    lightwell.guid: {{ .Values.guid | quote }}
+    lightwell.component: acme-labs
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    che.eclipse.org/username: user-{{ .Values.guid }}
+spec:
+  started: true
+  routingClass: che
+  template:
+    attributes:
+      controller.devfile.io/storage-type: per-user
+    projects:
+{{- range $app := .Values.gitlab.appSeeds }}
+      - name: {{ $app.name }}
+        git:
+          remotes:
+            origin: {{ printf "%s/%s/%s.git" $gitlab $group $app.name | quote }}
+          checkoutFrom:
+            revision: {{ $.Values.gitlab.defaultBranch | default "main" | quote }}
+{{- end }}
+    components:
+      - name: tools
+        container:
+          image: quay.io/devfile/universal-developer-image:ubi8-latest
+          memoryLimit: 6Gi
+          memoryRequest: 2Gi
+          cpuLimit: "2"
+          cpuRequest: "500m"
+          mountSources: true
+          sourceMapping: /projects
+          env:
+            - name: HOME
+              value: /home/user
+            - name: LIGHTWELL_GUID
+              value: {{ .Values.guid | quote }}
+            - name: GITLAB_WEB
+              value: {{ $gitlab | quote }}
+            - name: ACME_GROUP
+              value: {{ $group | quote }}
+    commands:
+      - id: install-opencode
+        exec:
+          component: tools
+          workingDir: /projects
+          label: Install OpenCode CLI
+          commandLine: |
+            # Do not fail the workspace if install is blocked (egress / mirror).
+            set +e
+            export PATH="$HOME/.local/bin:$PATH"
+            if command -v opencode >/dev/null 2>&1; then
+              echo "opencode already installed: $(command -v opencode)"
+              exit 0
+            fi
+            mkdir -p "$HOME/.local/bin"
+            if curl -fsSL https://opencode.ai/install | bash; then
+              command -v opencode && exit 0
+            fi
+            echo "WARN: opencode install failed; install later from the terminal"
+            exit 0
+      - id: configure-opencode
+        exec:
+          component: tools
+          workingDir: /projects
+          label: Configure OpenCode + git credentials
+          commandLine: |
+            set +e
+            mkdir -p "$HOME/.config/opencode" "$HOME/.local/bin"
+            if [ -n "${OPENCODE_CONFIG_CONTENT:-}" ]; then
+              printf '%s\n' "$OPENCODE_CONFIG_CONTENT" > "$HOME/.config/opencode/opencode.json"
+              echo "Wrote OpenCode config from OPENCODE_CONFIG_CONTENT"
+            fi
+            if [ -f "$HOME/.git-credentials" ]; then
+              git config --global credential.helper store
+              echo "git credential.helper=store (.git-credentials present)"
+            else
+              echo "WARN: $HOME/.git-credentials missing"
+            fi
+            echo "Projects:"; ls -la /projects 2>/dev/null || true
+            java -version 2>&1 | head -1 || true
+            mvn -version 2>&1 | head -1 || true
+            if [ -z "${OPENAI_API_KEY:-}" ]; then
+              echo "WARN: OPENAI_API_KEY empty"
+            else
+              echo "OPENAI_API_KEY is set"
+            fi
+            exit 0
+      - id: checkout-mr-branch
+        exec:
+          component: tools
+          workingDir: /projects
+          label: Checkout MR branch in one Acme app
+          commandLine: |
+            set -e
+            APP="${1:-}"
+            BRANCH="${2:-}"
+            if [ -z "$APP" ] || [ -z "$BRANCH" ]; then
+              echo "Usage: checkout-mr-branch <app-dir> <branch>"
+              echo "Example: checkout-mr-branch benefits-mgmt-app renovate/org.apache.commons-commons-text-3.x"
+              exit 1
+            fi
+            cd "/projects/$APP"
+            git fetch origin
+            git checkout "$BRANCH"
+            git pull --ff-only origin "$BRANCH" || true
+            git status -sb
+            pwd
+    events:
+      postStart:
+        - install-opencode
+        - configure-opencode
+---
+# Student user can open/use the pre-warmed workspace in this namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: user-acme-labs-{{ .Values.guid }}
+  namespace: {{ $dsNs }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+rules:
+  - apiGroups: ["workspace.devfile.io"]
+    resources: ["devworkspaces", "devworkspacetemplates"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["pods", "pods/exec", "pods/log", "services", "secrets", "configmaps", "persistentvolumeclaims"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: user-acme-labs-{{ .Values.guid }}
+  namespace: {{ $dsNs }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: user-acme-labs-{{ .Values.guid }}
+subjects:
+  - kind: User
+    name: user-{{ .Values.guid }}
+    apiGroup: rbac.authorization.k8s.io
+{{- end }}
