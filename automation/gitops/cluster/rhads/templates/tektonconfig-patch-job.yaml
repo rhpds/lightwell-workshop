@@ -153,6 +153,34 @@ spec:
                 -p '{"spec":{"plugins":["odf-console","monitoring-plugin","networking-console-plugin","pipelines-console-plugin","gitops-plugin"]}}' 2>/dev/null || true
               echo "Console plugins enabled"
 
+              # PaC GitLab/GitHub status links. Empty custom-console-* / tekton-dashboard-url
+              # yields https://dashboard.is.not.configured/ even on OpenShift when auto-detect
+              # misses. Point all templates at the cluster console PipelineRun deep-links.
+              DOMAIN="{{ .Values.deployer.domain }}"
+              CONSOLE="https://console-openshift-console.${DOMAIN}"
+              # Helm must not expand PaC {{ namespace}} / {{ pr }} / {{ task }} placeholders.
+              NS_T='{{`{{ namespace }}`}}'
+              PR_T='{{`{{ pr }}`}}'
+              TASK_T='{{`{{ task }}`}}'
+              oc patch tektonconfig config --type merge -p "{
+                \"spec\": {
+                  \"platforms\": {
+                    \"openshift\": {
+                      \"pipelinesAsCode\": {
+                        \"settings\": {
+                          \"custom-console-name\": \"OpenShift Console\",
+                          \"custom-console-url\": \"${CONSOLE}\",
+                          \"custom-console-url-namespace\": \"${CONSOLE}/k8s/ns/${NS_T}\",
+                          \"custom-console-url-pr-details\": \"${CONSOLE}/k8s/ns/${NS_T}/tekton.dev~v1~PipelineRun/${PR_T}\",
+                          \"custom-console-url-pr-tasklog\": \"${CONSOLE}/k8s/ns/${NS_T}/tekton.dev~v1~PipelineRun/${PR_T}/logs/${TASK_T}\"
+                        }
+                      }
+                    }
+                  }
+                }
+              }"
+              echo "PaC custom-console URLs -> ${CONSOLE}"
+
               echo "TektonConfig patched"
           resources:
             requests:

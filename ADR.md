@@ -849,6 +849,17 @@ Copy and fill for each new decision:
 | **Consequences** | One warm workspace per tenant. Branch switch is documented, not automatic. Depends on GitLab PAT/OAuth for clones and on the in-cluster dashboard editor URI for che-code. App DevFiles must keep `projects:`. Relates to [ADR-072](#adr-072--dev-spaces-on-adapt-plan-re-failure). |
 | **Status** | Done |
 
+## ADR-078 — PaC status links use OpenShift Console
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-03 |
+| **Title** | Set Pipelines-as-Code `custom-console-*` to OpenShift Console PipelineRun URLs |
+| **Context** | GitLab external pipeline / “view logs” links from PaC resolved to `https://dashboard.is.not.configured/` because `tekton-dashboard-url` and all `custom-console-*` settings on TektonConfig were empty. OpenShift auto-detect did not fill them on this cluster. |
+| **Decision** | In the `rhads` `tektonconfig-patch` PostSync Job, set `custom-console-name` / `custom-console-url` / `custom-console-url-namespace` / `custom-console-url-pr-details` / `custom-console-url-pr-tasklog` to `https://console-openshift-console.{deployer.domain}` with PaC templates `{{ namespace }}`, `{{ pr }}`, `{{ task }}` on the `tekton.dev~v1~PipelineRun` console paths. |
+| **Consequences** | New PaC runs post working console deep-links into GitLab. Existing PipelineRun annotations keep the old placeholder until re-run. Relates to ADR-017 (same patch Job). |
+| **Status** | Done |
+
 ## Mapping to HANDOFF.md
 
 | Handoff theme | ADR |
@@ -862,6 +873,7 @@ Copy and fill for each new decision:
 | OpenCode image from `lw-sdlc-opencode` `v2-main` | ADR-075 |
 | Syft OCI auth on push SBOM | ADR-076 |
 | Dev Spaces factory links on Lightwell MRs | ADR-077 |
+| PaC GitLab links → OpenShift Console | ADR-078 |
 | No Lightwell credentials / inject later | ADR-001 |
 | Dashboard off by default | ADR-002 |
 | EDA JTs per org | ADR-003 |

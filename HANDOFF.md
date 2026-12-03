@@ -8,6 +8,7 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
+Last updated: 2026-12-03 (ADR-078 PaC custom-console → OpenShift Console)
 Last updated: 2026-12-03 (ADR-077 acme-labs lives in user-{guid}-devspaces)
 Last updated: 2026-12-03 (ADR-077 acme-labs che-code contribution; CDE URL /user-{guid}/acme-labs/)
 Last updated: 2026-12-03 (ADR-077 MR links → dashboard IDE deep-link; drop factory ?existing=)
@@ -38,6 +39,12 @@ Last updated: 2026-11-19 (Module 3 procedural restructure; Antora build verified
 | PR failure adapt-plan (plan → `/approve-plan`|`/tweak-plan` → apply; Dev Spaces on re-fail) | OpenSpec [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/) · [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction) · [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure) · E2E `qa-automation/test-adapt-plan-flow.sh` · agent/runner in `rhpds/lw-sdlc-opencode` |
 
 ## Recently done
+
+- **PaC GitLab pipeline links → OpenShift Console (3 Dec, ADR-078).**
+  Empty `custom-console-*` / `tekton-dashboard-url` made status links
+  `https://dashboard.is.not.configured/`. `tektonconfig-patch` now sets
+  console deep-links for PipelineRun details/logs.
+  → [ADR-078](ADR.md#adr-078--pac-status-links-use-openshift-console)
 
 - **Dev Spaces `acme-labs` needs che-code contribution (3 Dec, ADR-077).**
   Without `spec.contributions` → che-code, Traefik routers stay empty and
