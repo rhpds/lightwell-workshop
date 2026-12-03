@@ -102,11 +102,12 @@ class RenovateJobTest(unittest.TestCase):
             factory_base="https://devspaces.apps.example.com",
             gitlab_web="https://gitlab.example",
             workspace_name="acme-labs",
+            workspace_ns="devspaces-demo",
         )
         body = json.loads(job["spec"]["renovateConfig"]["inline"])["prBodyNotes"][0]
         self.assertIn("Open in Dev Spaces", body)
         self.assertIn(
-            "https://devspaces.apps.example.com/#https://gitlab.example/acme-demo/benefits-mgmt-app?existing=acme-labs",
+            "https://devspaces.apps.example.com/dashboard/#/ide/devspaces-demo/acme-labs",
             body,
         )
         self.assertIn("git checkout {{{branchName}}}", body)
@@ -117,8 +118,18 @@ class RenovateJobTest(unittest.TestCase):
                 "acme-g",
                 "wire-transfer-svc",
                 workspace_name="acme-labs",
+                workspace_ns="devspaces-g",
             ),
-            "https://devspaces.example/#https://gitlab.example/acme-g/wire-transfer-svc?existing=acme-labs",
+            "https://devspaces.example/dashboard/#/ide/devspaces-g/acme-labs",
+        )
+        # Derive ns from acme-{guid} group when workspace_ns omitted.
+        self.assertEqual(
+            intake.factory_url(
+                "https://devspaces.example",
+                group="acme-2tj57",
+                app="benefits-mgmt-app",
+            ),
+            "https://devspaces.example/dashboard/#/ide/devspaces-2tj57/acme-labs",
         )
 
     def test_renovate_owner_produces_no_job(self):

@@ -8,6 +8,9 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
+Last updated: 2026-12-03 (ADR-077 acme-labs che-code contribution; CDE URL /user-{guid}/acme-labs/)
+Last updated: 2026-12-03 (ADR-077 MR links → dashboard IDE deep-link; drop factory ?existing=)
+Last updated: 2026-12-03 (ADR-077 DevFile projects+checkoutFrom; seed rewrites GitLab origin)
 Last updated: 2026-12-03 (ADR-077 pre-warmed acme-labs DevWorkspace + ?existing= MR links)
 Last updated: 2026-12-03 (reset-demo-repos also clears Tekton runs + Snow)
 Last updated: 2026-12-03 (syft OCI auth on push SBOM; intake platform owner in CM/reset helper)
@@ -34,6 +37,18 @@ Last updated: 2026-11-19 (Module 3 procedural restructure; Antora build verified
 | PR failure adapt-plan (plan → `/approve-plan`|`/tweak-plan` → apply; Dev Spaces on re-fail) | OpenSpec [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/) · [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction) · [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure) · E2E `qa-automation/test-adapt-plan-flow.sh` · agent/runner in `rhpds/lw-sdlc-opencode` |
 
 ## Recently done
+
+- **Dev Spaces `acme-labs` needs che-code contribution (3 Dec, ADR-077).**
+  Without `spec.contributions` → che-code, Traefik routers stay empty and
+  the UI shows “Failed to fetch Devfile”. MR links use
+  `…/user-{guid}/acme-labs/`.
+  → [ADR-077](ADR.md#adr-077--dev-spaces-factory-links-on-lightwell-mrs)
+
+- **Dev Spaces DevFile `projects:` + seed origin rewrite (3 Dec, ADR-077).**
+  App `devfile.yaml` files now declare MCA-style `projects` +
+  `checkoutFrom` (empty `/projects` without this). Seed rewrites origin to
+  tenant GitLab/`main`. `acme-labs` DW sets `vscode-projects` for Explorer.
+  → [ADR-077](ADR.md#adr-077--dev-spaces-factory-links-on-lightwell-mrs)
 
 - **Dev Spaces pre-warmed `acme-labs` workspace (3 Dec, ADR-077).**
   GitOps `DevWorkspace` with all three Acme apps on `main` + Java/OpenCode;

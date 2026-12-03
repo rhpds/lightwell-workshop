@@ -4,7 +4,8 @@
 {{- $gitlab := include "bootstrap-tenant.gitlabHost" . -}}
 {{- $group := include "bootstrap-tenant.gitlabGroup" . -}}
 # Pre-warmed Acme lab workspace: three GitLab apps on main + Java/Maven + OpenCode.
-# MR links open this with ?existing= (ADR-077); students then checkout the MR branch.
+# MR links open the CDE URL (ADR-077); students then checkout the MR branch.
+{{- $factory := include "bootstrap-tenant.devspacesFactoryBase" . -}}
 apiVersion: workspace.devfile.io/v1alpha2
 kind: DevWorkspace
 metadata:
@@ -18,12 +19,23 @@ metadata:
     argocd.argoproj.io/sync-wave: "5"
     argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
     che.eclipse.org/username: user-{{ .Values.guid }}
+    che.eclipse.org/che-editor: che-incubator/che-code/latest
 spec:
   started: true
   routingClass: che
+  # Without this contribution the IDE has empty Traefik routers and Dev Spaces
+  # falls back to "Failed to fetch Devfile / default Devfile".
+  contributions:
+    - name: ide
+      uri: http://devspaces-dashboard.openshift-devspaces.svc.cluster.local:8080/dashboard/api/editors/devfile?che-editor=che-incubator/che-code/latest
   template:
     attributes:
       controller.devfile.io/storage-type: per-user
+      # Multi-root Explorer folders (same idea as MCA vscode-projects).
+      vscode-projects:
+{{- range $app := .Values.gitlab.appSeeds }}
+        - {{ $app.name }}
+{{- end }}
     projects:
 {{- range $app := .Values.gitlab.appSeeds }}
       - name: {{ $app.name }}
@@ -35,6 +47,9 @@ spec:
 {{- end }}
     components:
       - name: tools
+        attributes:
+          # Allow che-code contribution to merge into this tooling container.
+          controller.devfile.io/merge-contribution: true
         container:
           image: quay.io/devfile/universal-developer-image:ubi8-latest
           memoryLimit: 6Gi
@@ -52,6 +67,8 @@ spec:
               value: {{ $gitlab | quote }}
             - name: ACME_GROUP
               value: {{ $group | quote }}
+            - name: CHE_DASHBOARD_URL
+              value: {{ printf "%s/dashboard/" $factory | quote }}
     commands:
       - id: install-opencode
         exec:

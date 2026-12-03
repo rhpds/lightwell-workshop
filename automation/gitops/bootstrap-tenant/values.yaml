@@ -222,7 +222,8 @@ sdlc:
       # Factory URL host from CheCluster status.cheURL; override if Route differs.
       factoryBaseUrl: ""
       # Pre-warmed multi-repo DevWorkspace name (Java + OpenCode, all three Acme apps on main).
-      # MR links use ?existing=<workspaceName> instead of a cold factory clone.
+      # MR links use dashboard IDE deep-link /dashboard/#/ide/<ns>/<workspaceName>
+      # (not factory ?existing= — that conflicts with leftover same-repo DWs).
       workspaceName: acme-labs
       prewarm: true
 

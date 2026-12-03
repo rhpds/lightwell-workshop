@@ -192,6 +192,8 @@ spec:
                 value: {{ include "bootstrap-tenant.devspacesFactoryBase" . | quote }}
               - name: WORKSPACE_NAME
                 value: {{ include "bootstrap-tenant.devspacesWorkspaceName" . | quote }}
+              - name: DEVSPACES_NS
+                value: {{ include "bootstrap-tenant.devspacesNamespace" . | quote }}
             script: |
               #!/bin/sh
               set -eu

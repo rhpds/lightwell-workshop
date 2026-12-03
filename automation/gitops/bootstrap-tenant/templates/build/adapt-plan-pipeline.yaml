@@ -188,6 +188,8 @@ spec:
                             value: {{ include "bootstrap-tenant.devspacesFactoryBase" . | quote }}
                           - name: DEVSPACES_WORKSPACE_NAME
                             value: {{ include "bootstrap-tenant.devspacesWorkspaceName" . | quote }}
+                          - name: DEVSPACES_NS
+                            value: {{ include "bootstrap-tenant.devspacesNamespace" . | quote }}
                           - name: OPENCODE_CONFIG_CONTENT
                             valueFrom:
                               configMapKeyRef:

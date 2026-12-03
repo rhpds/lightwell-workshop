@@ -90,14 +90,14 @@ remediation fired nothing and the whole agentic path had no entry point.
 {{- .Values.sdlc.adaptPlan.devspaces.workspaceName | default "acme-labs" -}}
 {{- end -}}
 
-{{/* Open the pre-warmed multi-repo workspace (ADR-077). Anchor repo is the app the MR touches. */}}
+{{/* Dashboard IDE URL for the pre-warmed workspace (ADR-077).
+     Vanity /user-{guid}/{name}/ only routes DWs in the user namespace;
+     acme-labs lives in Devspaces-{guid}, so use #/ide/<ns>/<name>. */}}
 {{- define "bootstrap-tenant.devspacesExistingUrl" -}}
 {{- $base := include "bootstrap-tenant.devspacesFactoryBase" . -}}
-{{- $host := include "bootstrap-tenant.gitlabHost" . -}}
-{{- $group := include "bootstrap-tenant.gitlabGroup" . -}}
-{{- $app := .app | default "benefits-mgmt-app" -}}
+{{- $ns := include "bootstrap-tenant.devspacesNamespace" . -}}
 {{- $name := include "bootstrap-tenant.devspacesWorkspaceName" . -}}
-{{- printf "%s/#%s/%s/%s?existing=%s" $base $host $group $app $name -}}
+{{- printf "%s/dashboard/#/ide/%s/%s" $base $ns $name -}}
 {{- end -}}
 
 
