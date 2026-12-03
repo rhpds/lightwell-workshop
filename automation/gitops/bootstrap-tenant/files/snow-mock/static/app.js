@@ -1,5 +1,6 @@
 let CONFIG = { demo_user_name: 'Demo User' };
 let lastListFilter = null;
+const expandedParents = new Set();
 
 async function fetchJSON(url) {
     const res = await fetch(url);
@@ -347,11 +348,32 @@ async function loadList(params) {
         incidents = incidents.filter(i => !i.assignment_group);
     }
 
+    // Group: separate parents (incidents with children) from standalone
+    const childOf = {};   // number → parent_incident
+    const childrenOf = {}; // parent → [child incidents]
     incidents.forEach(inc => {
+        const p = inc.parent_incident;
+        if (p) {
+            childOf[inc.number] = p;
+            if (!childrenOf[p]) childrenOf[p] = [];
+            childrenOf[p].push(inc);
+        }
+    });
+
+    // Render: parents and standalone first, children nested underneath
+    incidents.forEach(inc => {
+        // Skip children — they render under their parent
+        if (childOf[inc.number]) return;
+
+        const hasChildren = childrenOf[inc.number] && childrenOf[inc.number].length > 0;
         const tr = document.createElement('tr');
+        const isExpanded = hasChildren && expandedParents.has(inc.number);
+        const expanderHtml = hasChildren
+            ? `<span class="sn-expander${isExpanded ? ' sn-expanded' : ''}" data-parent="${escapeHtml(inc.number)}" title="Expand children">${isExpanded ? '&#9660;' : '&#9654;'}</span>`
+            : '';
         tr.innerHTML = `
             <td><input type="checkbox"></td>
-            <td></td>
+            <td>${expanderHtml}</td>
             <td><a class="sn-link" href="#incidents/${escapeHtml(inc.number)}">${escapeHtml(inc.number)}</a></td>
             <td>${formatDatetime(inc.opened_at)}</td>
             <td>${escapeHtml(inc.short_description)}</td>
@@ -359,8 +381,43 @@ async function loadList(params) {
             <td>${escapeHtml(inc.created_by)}</td>
             <td>${formatDatetime(inc.sys_created_on)}</td>
         `;
+        if (hasChildren) tr.classList.add('sn-parent-row');
         tbody.appendChild(tr);
+
+        // Render child rows (hidden by default)
+        if (hasChildren) {
+            childrenOf[inc.number].forEach(child => {
+                const childTr = document.createElement('tr');
+                childTr.className = 'sn-child-row sn-child-of-' + inc.number;
+                childTr.style.display = expandedParents.has(inc.number) ? '' : 'none';
+                childTr.innerHTML = `
+                    <td><input type="checkbox"></td>
+                    <td></td>
+                    <td class="sn-child-cell"><a class="sn-link" href="#incidents/${escapeHtml(child.number)}">${escapeHtml(child.number)}</a></td>
+                    <td class="sn-child-cell">${formatDatetime(child.opened_at)}</td>
+                    <td class="sn-child-cell">${escapeHtml(child.short_description)}</td>
+                    <td class="sn-child-cell">${escapeHtml(child.state)}</td>
+                    <td class="sn-child-cell">${escapeHtml(child.created_by)}</td>
+                    <td class="sn-child-cell">${formatDatetime(child.sys_created_on)}</td>
+                `;
+                tbody.appendChild(childTr);
+            });
+        }
     });
+
+    // Wire up expander clicks
+    tbody.querySelectorAll('.sn-expander').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const parentNum = btn.dataset.parent;
+            const childRows = tbody.querySelectorAll('.sn-child-of-' + parentNum);
+            const expanded = btn.classList.toggle('sn-expanded');
+            btn.innerHTML = expanded ? '&#9660;' : '&#9654;';
+            childRows.forEach(r => r.style.display = expanded ? '' : 'none');
+            if (expanded) expandedParents.add(parentNum);
+            else expandedParents.delete(parentNum);
+        });
+    });
+
 }
 
 // ===== DETAIL =====
@@ -378,8 +435,23 @@ async function loadDetail(number) {
     document.getElementById('detailUser').textContent = userName;
     document.getElementById('headerPill').textContent = 'Incident - ' + userName + ' ☆';
 
+    // Fetch parent and child descriptions for the linkage section
+    let parentDesc = '';
+    if (inc.parent_incident) {
+        const pd = await fetchJSON('/api/v1/incidents/' + encodeURIComponent(inc.parent_incident));
+        if (pd.result) { const s = pd.result.short_description || ''; parentDesc = s.length > 55 ? s.slice(0, 55) + ' [...]' : s; }
+    }
+    const childDescs = {};
+    if (inc.child_incidents && inc.child_incidents.length) {
+        await Promise.all(inc.child_incidents.map(async c => {
+            const cd = await fetchJSON('/api/v1/incidents/' + encodeURIComponent(c));
+            if (cd.result) { const s = cd.result.short_description || ''; childDescs[c] = s.length > 55 ? s.slice(0, 55) + ' [...]' : s; }
+        }));
+    }
+
     const body = document.getElementById('detailBody');
     body.innerHTML = `
+        <div style="padding:8px 0 12px; font-size:16px; font-weight:700; color:#293e40;">${escapeHtml(inc.short_description)}</div>
         <div class="sn-form-grid">
             <!-- Left Column -->
             <div>
@@ -424,6 +496,20 @@ async function loadDetail(number) {
                         <input type="text" class="sn-form-input" value="" readonly>
                     </div>
                 </div>
+                ${inc.parent_incident ? `
+                <div class="sn-form-row">
+                    <span class="sn-form-label">Parent Incident</span>
+                    <div class="sn-form-value">
+                        <div><a class="sn-link" href="#incidents/${escapeHtml(inc.parent_incident)}">${escapeHtml(inc.parent_incident)}</a> <span style="color:#666">${escapeHtml(parentDesc)}</span></div>
+                    </div>
+                </div>` : ''}
+                ${(inc.child_incidents && inc.child_incidents.length) ? `
+                <div class="sn-form-row">
+                    <span class="sn-form-label">Child Incidents</span>
+                    <div class="sn-form-value">
+                        ${inc.child_incidents.map(c => `<div style="margin-bottom:4px"><a class="sn-link" href="#incidents/${escapeHtml(c)}">${escapeHtml(c)}</a> <span style="color:#666">${escapeHtml(childDescs[c] || '')}</span></div>`).join('')}
+                    </div>
+                </div>` : ''}
             </div>
             <!-- Right Column -->
             <div>
@@ -495,22 +581,6 @@ async function loadDetail(number) {
                     <div class="sn-form-value" style="display:flex;align-items:center;gap:4px;">
                         <input type="text" class="sn-form-input" value="${escapeHtml(inc.short_description)}" readonly>
                         <button class="sn-form-icon-btn" title="AI">&#128161;</button>
-                    </div>
-                </div>
-            </div>
-            <div class="sn-form-row-wide">
-                <div class="sn-form-row">
-                    <span class="sn-form-label">Parent incident</span>
-                    <div class="sn-form-value">
-                        <input type="text" class="sn-form-input" value="${escapeHtml(inc.parent_incident || '')}" readonly placeholder="—">
-                    </div>
-                </div>
-            </div>
-            <div class="sn-form-row-wide">
-                <div class="sn-form-row">
-                    <span class="sn-form-label">Child incidents</span>
-                    <div class="sn-form-value">
-                        <input type="text" class="sn-form-input" value="${escapeHtml((inc.child_incidents || []).join(', '))}" readonly placeholder="—">
                     </div>
                 </div>
             </div>

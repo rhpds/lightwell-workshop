@@ -203,6 +203,18 @@ html, body { height: 100%; font-family: 'Source Sans Pro', 'Segoe UI', 'Helvetic
     border-radius: 2px;
     padding: 0 4px;
 }
+/* ===== PARENT/CHILD GROUPING ===== */
+.sn-expander {
+    cursor: pointer; font-size: 10px; color: #666; padding: 2px 4px;
+    user-select: none; display: inline-block; transition: color 0.15s;
+}
+.sn-expander:hover { color: #1a73e8; }
+.sn-parent-row { background: #fafafa; }
+.sn-child-row { background: #e8eef8; }
+.sn-child-cell { padding-left: 20px !important; }
+.sn-child-row td:nth-child(3) { border-left: 2px solid #1a73e8; }
+.sn-child-row td:nth-child(5) { border-left: 2px solid #1a73e8; }
+
 /* ===== UTILITY ===== */
 .sn-view { min-height: calc(100vh - 46px); }
 .sn-hidden { display: none !important; }

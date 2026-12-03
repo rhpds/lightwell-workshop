@@ -7,7 +7,7 @@ app = Flask(__name__, static_folder='static', static_url_path='/static')
 
 DEMO_USER_NAME = os.environ.get('DEMO_USER_NAME', 'Demo User')
 
-OPEN_STATES = ['new', 'active', 'awaiting problem', 'awaiting user info', 'awaiting evidence']
+OPEN_STATES = ['new', 'active', 'in progress', 'awaiting problem', 'awaiting user info', 'awaiting evidence']
 
 
 def past_datetime(days_ago=0, hours_ago=0, minutes_ago=0):
@@ -144,27 +144,6 @@ incidents_db = {
     },
 
     # --- Open incidents: opened today ---
-    "INC0023228": {
-        "number": "INC0023228",
-        "state": "New",
-        "short_description": "User created a new incident using Ansible Automation Platform",
-        "assignment_group": "aap-roadshow",
-        "priority": "5 - Planning",
-        "impact": "3 - Low",
-        "channel": "Email",
-        "category": "Inquiry / Help",
-        "subcategory": "",
-        "cmdb_ci": "",
-        "caller_id": DEMO_USER_NAME,
-        "opened_at": past_datetime(hours_ago=1).isoformat(),
-        "sys_created_on": past_datetime(hours_ago=1).isoformat(),
-        "created_by": "aap-roadshow",
-        "opened_by": DEMO_USER_NAME,
-        "description": "User aap-roadshow successfully created a new incident!",
-        "escalation": "-- None --",
-        "updated_on": past_datetime(hours_ago=1).isoformat(),
-        "updated_by": DEMO_USER_NAME,
-    },
     "INC0023229": {
         "number": "INC0023229",
         "state": "New",
