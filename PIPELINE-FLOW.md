@@ -32,6 +32,7 @@ Lab walkthrough after a Nexus publish:
 7. [Where to watch on cluster](#where-to-watch-on-cluster)
 8. [Operator entry (Path 2)](#operator-entry-path-2)
 9. [Student path after Nexus remediation trigger](#student-path-after-nexus-remediation-trigger)
+10. [Useful commands](#useful-commands)
 
 ---
 
@@ -289,33 +290,20 @@ reconciles; `wait-for-argo` is what tells the incident the rollout finished.
 
 ## Operator entry (Path 2)
 
-Publish a remediated GAV so Nexus fires the intake webhook:
+Reset the tenant, then publish a remediated GAV so Nexus fires
+`lightwell-intake`. Full command reference and examples:
+[Useful commands](#useful-commands).
 
 ```bash
 cd remediation-helper
-./reset-demo-repos.sh <guid>   # GitLab seed + RenovateJobs + Tekton runs + Snow
+./reset-demo-repos.sh <guid>
 GUID=<guid> ./publish-remediation.sh <group:artifact:version> rhlw-XXXXX "<label>"
 ```
 
-`reset-demo-repos.sh` also wipes `build-<guid>` PipelineRuns/TaskRuns and
-resets Snow mock to seed tickets (no leftover Lightwell incidents).
-
-That upload is what fires Nexus → `lightwell-intake`. Do not use
-`trigger-nexus-webhook.sh` for demos; it is testing-only when Nexus→webhook
-wiring is broken.
-
-Junction fixture publish (ADR-073):
-
-```bash
-GUID=<guid> ./publish-remediation.sh \
-  org.json:json:20220320 \
-  rhlw-00003 \
-  "org.json CVE-2022-45688 nesting depth"
-```
-
-Prefer the **real** Lightwell jar (`20220320.0.0.rhlw-00003` from the public
-demo repo) in `lightwell-remediated` so the pathological-depth IT fails. A
-restamped upstream jar will not exercise the nesting hard-stop.
+Prefer the **real** Lightwell jar for the ADR-073 junction
+(`20220320.0.0.rhlw-00003` from the public demo repo) in `lightwell-remediated`
+so the pathological-depth IT fails. A restamped upstream jar will not exercise
+the nesting hard-stop.
 
 ---
 
@@ -353,3 +341,70 @@ Green bumps (e.g. benefits) skip steps **4–7**: red never happens → merge af
 | Adapt apply/tweak Sandbox | `Sandbox/adapt-*` in `sdlc-{guid}` (ephemeral) |
 | Re-fail IDE | Dev Spaces factory URL commented on the issue / MR |
 | Deploy | Argo CD → `acme-apps-{guid}` |
+
+---
+
+## Useful commands
+
+Scripts live in [`remediation-helper/`](remediation-helper/). Run them from that
+directory with a kube context that can reach the tenant namespaces. Set
+`GUID` (or pass `<guid>`) to the tenant id (e.g. `2tj57`).
+
+### `reset-demo-repos.sh` — full demo reset
+
+Re-seeds `acme-<guid>/{wire-transfer-svc,benefits-mgmt-app,report-generator-app}`
+from GitHub `v2-main` (injects `.lightwell/policy.json`), closes open MRs,
+prunes remediation branches, deletes RenovateJobs in `user-<guid>-renovate`,
+wipes PipelineRuns/TaskRuns in `build-<guid>` (after a short wait for PaC
+webhooks from the force-push), and resets Snow mock to seed fixtures (no
+leftover Lightwell incidents).
+
+```bash
+cd remediation-helper
+
+# All three Acme apps + Tekton runs + Snow
+./reset-demo-repos.sh 2tj57
+
+# One app only
+./reset-demo-repos.sh 2tj57 --app benefits-mgmt-app
+
+# Print actions without mutating
+./reset-demo-repos.sh 2tj57 --dry-run
+```
+
+### `publish-remediation.sh` — kick off a remediation
+
+Uploads a Lightwell `.rhlw` GAV into the tenant Nexus `lightwell-remediated`
+repo (and publishes OSV advisories to TPA). A Nexus `component CREATED`
+webhook should start `lightwell-intake`. Requires `oc` login; pass
+`GUID=<guid>` when running as cluster-admin.
+
+```bash
+cd remediation-helper
+
+# Green path — benefits-mgmt-app (commons-text on pom, auto_approve)
+GUID=2tj57 ./publish-remediation.sh \
+  org.apache.commons:commons-text:1.9 \
+  rhlw-00001 \
+  "Apache Commons Text"
+
+# Red path / adapt-plan junction — wire-transfer-svc (ADR-073)
+GUID=2tj57 ./publish-remediation.sh \
+  org.json:json:20220320 \
+  rhlw-00003 \
+  "org.json CVE-2022-45688 nesting depth"
+```
+
+Typical operator sequence:
+
+```bash
+cd remediation-helper
+./reset-demo-repos.sh 2tj57
+GUID=2tj57 ./publish-remediation.sh \
+  org.apache.commons:commons-text:1.9 \
+  rhlw-00001 \
+  "Apache Commons Text"
+```
+
+Do **not** use `trigger-nexus-webhook.sh` for demos; it is testing-only when
+Nexus→intake webhook wiring is broken.
