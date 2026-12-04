@@ -548,6 +548,57 @@ def deploy_paths_for_revision(revision: str) -> list[str]:
     return matched
 
 
+def deployment_health_for_app(app: dict, app_name: str) -> str:
+    """Per-workload health from Argo resources (not the shared Application).
+
+    acme-apps-{guid} is one app-of-apps: a sibling Degraded (e.g. report-generator)
+    must not block resolving the promoted app's SNOW tickets.
+    """
+    needle = app_name if app_name.endswith("-prod") else f"{app_name}-prod"
+    for res in (app.get("status") or {}).get("resources") or []:
+        if res.get("kind") != "Deployment":
+            continue
+        name = res.get("name") or ""
+        if name == needle or name == app_name or name.endswith("/" + needle):
+            return ((res.get("health") or {}).get("status")) or ""
+    return ""
+
+
+def maybe_resolve_promoted_apps(
+    app: dict,
+    *,
+    sync: str,
+    revision: str,
+    paths: list[str],
+    snow_map: dict[str, Any],
+) -> None:
+    """Resolve child+parent when the promoted Deployment is Healthy.
+
+    Runs every poll while Synced so Progressing→Healthy after a Degraded
+    sibling still closes tickets (ADR-090).
+    """
+    if sync != "Synced":
+        return
+    for path in paths:
+        app_short = path.rsplit("/", 1)[-1]
+        dep_health = deployment_health_for_app(app, app_short)
+        if dep_health != "Healthy":
+            print(
+                f"resolve skip {path}: Deployment health={dep_health or 'unknown'} "
+                f"(app-level may differ)"
+            )
+            continue
+        child, parent = child_for_path(snow_map, path)
+        note = (
+            f"Remediation rollout Healthy for `{path}` "
+            f"(Deployment Healthy; Argo {ACME_APP} @ {revision[:12]})."
+        )
+        if child:
+            snow_resolve(child, note)
+        if parent:
+            snow_resolve(parent, note)
+
+
 def scan_argo_app() -> None:
     code, app = k8s_request(
         "GET",
@@ -562,10 +613,23 @@ def scan_argo_app() -> None:
     revision = app_deploy_revision(app)
     if health == "Healthy" and sync == "Synced":
         signal_key = deploy_signal_key(sync, health, revision)
+    elif health in ("Degraded", "Missing") and sync == "Synced":
+        # Still signal: a promote can land while a sibling keeps the app Degraded.
+        signal_key = deploy_signal_key(sync or "Unknown", health, revision)
     elif health in ("Degraded", "Missing"):
         signal_key = deploy_signal_key(sync or "Unknown", health, revision)
     else:
         return
+
+    snow_map = load_snow_map()
+    paths = deploy_paths_for_revision(revision)
+
+    # Resolve is independent of the comment idempotency key — per-app Deployment
+    # Healthy is what closes tickets (sibling Degraded must not block).
+    if paths:
+        maybe_resolve_promoted_apps(
+            app, sync=sync or "", revision=revision, paths=paths, snow_map=snow_map
+        )
 
     anns = (app.get("metadata") or {}).get("annotations") or {}
     if signal_key in _deploy_signaled or anns.get(ANN_SNOW_DEPLOY) == signal_key:
@@ -574,7 +638,7 @@ def scan_argo_app() -> None:
 
     if not anns.get(ANN_SNOW_DEPLOY) and not anns.get(ANN_DEPLOY):
         print(
-            f"argo {ACME_APP}: first Healthy — priming without SNOW "
+            f"argo {ACME_APP}: first sync — priming without SNOW "
             f"(rev={revision[:12]}…)"
         )
         _deploy_signaled.add(signal_key)
@@ -585,26 +649,26 @@ def scan_argo_app() -> None:
         )
         return
 
-    paths = deploy_paths_for_revision(revision)
     print(
         f"argo {ACME_APP}: {sync}/{health} rev={revision[:12]}… → "
         f"SNOW deploy for {len(paths)} path(s)"
     )
-    snow_map = load_snow_map()
-    parents: set[str] = set()
     for path in paths:
+        app_short = path.rsplit("/", 1)[-1]
+        dep_health = deployment_health_for_app(app, app_short) or health
         child, parent = child_for_path(snow_map, path)
         if child:
             snow_comment(
                 child,
-                f"Argo deploy {sync}/{health} for `{path}`.\n"
+                f"Argo deploy sync={sync} app={health} Deployment={dep_health} "
+                f"for `{path}`.\n"
                 f"Application: {ACME_APP} @ {revision[:12]}",
             )
             if parent:
-                parents.add(parent)
                 snow_comment(
                     parent,
-                    f"Child {child}: deploy {health} for `{path}`.",
+                    f"Child {child}: deploy Deployment={dep_health} for `{path}` "
+                    f"(app-level {health}).",
                 )
         if POST_EDA_EVENTS:
             post_eda(
@@ -617,13 +681,6 @@ def scan_argo_app() -> None:
                     "argo_app": ACME_APP,
                     "revision": revision,
                 }
-            )
-    if health == "Healthy" and sync == "Synced":
-        for parent in parents:
-            snow_resolve(
-                parent,
-                f"Remediation rollout Healthy for tenant {GUID} "
-                f"(Argo {ACME_APP} @ {revision[:12]}).",
             )
     _deploy_signaled.add(signal_key)
     patch_annotation(
