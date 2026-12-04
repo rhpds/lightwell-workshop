@@ -575,8 +575,10 @@ def _list_lightwell_mrs(path: str, state: str, per_page: int = 20) -> list[dict]
 def scan_open_mrs_kill_renovate() -> None:
     """Once Renovate opened a Lightwell MR, stop the scheduled RenovateJob (ADR-092).
 
-    Also clears leftover jobs when a Lightwell MR already merged (catch-up after
-    bridge downtime / pre-ADR-092 tenants).
+    Only act on *opened* MRs. Do not delete on "any historical merged MR" —
+    that races a fresh intake job for the next GAV (seen on 8qwsl rhlw-00004:
+    job deleted before Renovate could open). Merge-time cleanup lives in
+    scan_merged_mrs for newly observed merges only.
     """
     token = gitlab_token()
     if not GITLAB_URL or not token or not RENOVATE_NS:
@@ -596,26 +598,6 @@ def scan_open_mrs_kill_renovate() -> None:
             )
             delete_renovate_job(job)
             break
-        else:
-            # No open Lightwell MR — if a merged one exists and the job is still
-            # around, delete once (idempotent via _opened_mr_seen using merge iid).
-            if not opened:
-                code, _ = k8s_request("GET", f"{RENOVATE_API}/{job}")
-                if code != 200:
-                    continue
-                merged = _list_lightwell_mrs(path, "merged", per_page=5)
-                if not merged:
-                    continue
-                mr = merged[0]
-                key = f"{path}!merged!{mr.get('iid')}"
-                if key in _opened_mr_seen:
-                    continue
-                _opened_mr_seen.add(key)
-                print(
-                    f"merged Lightwell MR {path}!{mr.get('iid')} with leftover "
-                    f"RenovateJob — clearing {job}"
-                )
-                delete_renovate_job(job)
 
 
 def scan_pipelineruns() -> None:

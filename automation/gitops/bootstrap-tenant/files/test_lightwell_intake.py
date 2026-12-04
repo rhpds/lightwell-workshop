@@ -260,5 +260,27 @@ class AffectedTest(unittest.TestCase):
         self.assertEqual(apps, ["wire-transfer-svc"])
 
 
+class BriefTest(unittest.TestCase):
+    def test_brief_lists_affected_apps(self):
+        md = intake.build_backport_brief(
+            group="org.apache.commons",
+            artifact="commons-text",
+            version="1.9.rhlw-00005",
+            affected_apps=[
+                {
+                    "name": "benefits-mgmt-app",
+                    "remediation_owner": "platform",
+                    "approval": "auto_approve",
+                    "riskClass": "LOW",
+                }
+            ],
+            osv={"cve": "CVE-2022-42889", "id": "GHSA-599f-7c49-w659", "summary": "RCE"},
+        )
+        self.assertIn("benefits-mgmt-app", md)
+        self.assertIn("CVE-2022-42889", md)
+        self.assertIn("1.9.rhlw-00005", md)
+        self.assertIn("Affected applications", md)
+
+
 if __name__ == "__main__":
     unittest.main()

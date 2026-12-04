@@ -125,13 +125,20 @@ metadata:
   namespace: build-{{ .Values.guid }}
   annotations:
     argocd.argoproj.io/sync-wave: "2"
+    lightwell.io/flow: intake-multistep
 spec:
+  description: >-
+    Lightwell intake as discrete tasks (ADR-093): parent SNOW → TPA/classify →
+    backport brief → children → RenovateJobs. Each task has its own logs.
   params:
     - name: group
     - name: artifact
     - name: version
+  workspaces:
+    - name: state
+      description: Shared intake.json / brief.md between tasks
   tasks:
-    - name: intake
+    - name: create-parent
       params:
         - name: group
           value: $(params.group)
@@ -139,61 +146,179 @@ spec:
           value: $(params.artifact)
         - name: version
           value: $(params.version)
+      workspaces:
+        - name: state
+          workspace: state
       taskSpec:
         params:
           - name: group
           - name: artifact
           - name: version
+        results:
+          - name: parent
+            description: Parent ServiceNow incident number
+        workspaces:
+          - name: state
         steps:
-          - name: intake
+          - name: create-parent
             image: python:3.12-alpine
             env:
-              - name: GUID
-                value: {{ .Values.guid | quote }}
-              - name: GROUP
-                value: $(params.group)
-              - name: ARTIFACT
-                value: $(params.artifact)
-              - name: VERSION
-                value: $(params.version)
-              - name: APP_NAMES
-                value: {{ include "bootstrap-tenant.intakeAppNames" . | quote }}
-              - name: GITLAB_GROUP
-                value: {{ include "bootstrap-tenant.gitlabGroup" . | quote }}
-              - name: GITLAB_URL
-                value: {{ include "bootstrap-tenant.gitlabHost" . | quote }}
-              - name: GITLAB_ENDPOINT
-                value: {{ printf "%s/api/v4" (include "bootstrap-tenant.gitlabHost" .) | quote }}
-              - name: GITLAB_TOKEN
-                valueFrom:
-                  secretKeyRef:
-                    name: gitlab-pac-token
-                    key: token
-              - name: TPA_URL
-                value: {{ include "bootstrap-tenant.tpaUrl" . | quote }}
-              - name: TPA_CLIENT_ID
-                value: {{ .Values.tpa.oidc.cliClientId | quote }}
-              - name: TPA_CLIENT_SECRET
-                valueFrom:
-                  secretKeyRef:
-                    name: oidc-cli
-                    key: client-secret
-              - name: KC_TOKEN_URL
-                value: {{ printf "%s/realms/%s/protocol/openid-connect/token" (include "bootstrap-tenant.keycloakUrl" .) .Values.keycloak.realm | quote }}
-              - name: SNOW_URL
-                value: {{ include "bootstrap-tenant.snowSvcUrl" . | quote }}
-              - name: RENOVATE_NAMESPACE
-                value: {{ include "bootstrap-tenant.renovateNamespace" . | quote }}
-              - name: NEXUS_HOST
-                value: {{ include "bootstrap-tenant.nexusRouteUrl" . | trimPrefix "https://" | quote }}
-              - name: NEXUS_SECRET_NAMESPACE
-                value: {{ include "bootstrap-tenant.nexusNamespace" . | quote }}
-              - name: FACTORY_BASE
-                value: {{ include "bootstrap-tenant.devspacesFactoryBase" . | quote }}
-              - name: WORKSPACE_NAME
-                value: {{ include "bootstrap-tenant.devspacesWorkspaceName" . | quote }}
-              - name: DEVSPACES_NS
-                value: {{ include "bootstrap-tenant.devspacesNamespace" . | quote }}
+{{ include "bootstrap-tenant.intakeCommonEnv" . | indent 14 }}
+              - name: INTAKE_STEP
+                value: create-parent
+            script: |
+              #!/bin/sh
+              set -eu
+              python3 /scripts/lightwell_intake.py
+              python3 -c "import json,pathlib; print(json.loads(pathlib.Path('/workspace/state/intake.json').read_text())['parent'], end='')" > "$(results.parent.path)"
+            volumeMounts:
+              - name: script
+                mountPath: /scripts
+        volumes:
+          - name: script
+            configMap:
+              name: lightwell-intake-script
+    - name: query-tpa
+      runAfter: [create-parent]
+      params:
+        - name: group
+          value: $(params.group)
+        - name: artifact
+          value: $(params.artifact)
+        - name: version
+          value: $(params.version)
+      workspaces:
+        - name: state
+          workspace: state
+      taskSpec:
+        params:
+          - name: group
+          - name: artifact
+          - name: version
+        results:
+          - name: ok
+            description: true when at least one platform app will be remediated
+        workspaces:
+          - name: state
+        steps:
+          - name: query-tpa
+            image: python:3.12-alpine
+            env:
+{{ include "bootstrap-tenant.intakeCommonEnv" . | indent 14 }}
+              - name: INTAKE_STEP
+                value: query-tpa
+            script: |
+              #!/bin/sh
+              set -eu
+              python3 /scripts/lightwell_intake.py
+              python3 -c "import json,pathlib; print('true' if json.loads(pathlib.Path('/workspace/state/intake.json').read_text()).get('ok') else 'false', end='')" > "$(results.ok.path)"
+            volumeMounts:
+              - name: script
+                mountPath: /scripts
+        volumes:
+          - name: script
+            configMap:
+              name: lightwell-intake-script
+    - name: generate-brief
+      runAfter: [query-tpa]
+      params:
+        - name: group
+          value: $(params.group)
+        - name: artifact
+          value: $(params.artifact)
+        - name: version
+          value: $(params.version)
+      workspaces:
+        - name: state
+          workspace: state
+      taskSpec:
+        params:
+          - name: group
+          - name: artifact
+          - name: version
+        workspaces:
+          - name: state
+        steps:
+          - name: generate-brief
+            image: python:3.12-alpine
+            env:
+{{ include "bootstrap-tenant.intakeCommonEnv" . | indent 14 }}
+              - name: INTAKE_STEP
+                value: generate-brief
+            script: |
+              #!/bin/sh
+              set -eu
+              python3 /scripts/lightwell_intake.py
+            volumeMounts:
+              - name: script
+                mountPath: /scripts
+        volumes:
+          - name: script
+            configMap:
+              name: lightwell-intake-script
+    - name: create-children
+      runAfter: [generate-brief]
+      params:
+        - name: group
+          value: $(params.group)
+        - name: artifact
+          value: $(params.artifact)
+        - name: version
+          value: $(params.version)
+      workspaces:
+        - name: state
+          workspace: state
+      taskSpec:
+        params:
+          - name: group
+          - name: artifact
+          - name: version
+        workspaces:
+          - name: state
+        steps:
+          - name: create-children
+            image: python:3.12-alpine
+            env:
+{{ include "bootstrap-tenant.intakeCommonEnv" . | indent 14 }}
+              - name: INTAKE_STEP
+                value: create-children
+            script: |
+              #!/bin/sh
+              set -eu
+              python3 /scripts/lightwell_intake.py
+            volumeMounts:
+              - name: script
+                mountPath: /scripts
+        volumes:
+          - name: script
+            configMap:
+              name: lightwell-intake-script
+    - name: create-renovate
+      runAfter: [create-children]
+      params:
+        - name: group
+          value: $(params.group)
+        - name: artifact
+          value: $(params.artifact)
+        - name: version
+          value: $(params.version)
+      workspaces:
+        - name: state
+          workspace: state
+      taskSpec:
+        params:
+          - name: group
+          - name: artifact
+          - name: version
+        workspaces:
+          - name: state
+        steps:
+          - name: create-renovate
+            image: python:3.12-alpine
+            env:
+{{ include "bootstrap-tenant.intakeCommonEnv" . | indent 14 }}
+              - name: INTAKE_STEP
+                value: create-renovate
             script: |
               #!/bin/sh
               set -eu
@@ -257,6 +382,20 @@ spec:
             value: $(tt.params.artifact)
           - name: version
             value: $(tt.params.version)
+        workspaces:
+          # emptyDir is per-pod and does NOT share across TaskRuns. PVC so
+          # create-parent → query-tpa → … see the same intake.json (ADR-093).
+          - name: state
+            volumeClaimTemplate:
+              metadata:
+                labels:
+                  app.kubernetes.io/name: lightwell-intake-state
+              spec:
+                accessModes:
+                  - ReadWriteOnce
+                resources:
+                  requests:
+                    storage: 64Mi
 ---
 apiVersion: triggers.tekton.dev/v1beta1
 kind: EventListener

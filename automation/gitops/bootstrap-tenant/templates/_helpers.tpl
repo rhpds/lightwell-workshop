@@ -299,3 +299,55 @@ entry is visible rather than silently benign.
 {{- end -}}
 {{- $m | toJson -}}
 {{- end -}}
+
+{{/* Shared env for lightwell-intake Pipeline taskSpecs (ADR-093). */}}
+{{- define "bootstrap-tenant.intakeCommonEnv" -}}
+- name: GUID
+  value: {{ .Values.guid | quote }}
+- name: GROUP
+  value: $(params.group)
+- name: ARTIFACT
+  value: $(params.artifact)
+- name: VERSION
+  value: $(params.version)
+- name: STATE_DIR
+  value: /workspace/state
+- name: APP_NAMES
+  value: {{ include "bootstrap-tenant.intakeAppNames" . | quote }}
+- name: GITLAB_GROUP
+  value: {{ include "bootstrap-tenant.gitlabGroup" . | quote }}
+- name: GITLAB_URL
+  value: {{ include "bootstrap-tenant.gitlabHost" . | quote }}
+- name: GITLAB_ENDPOINT
+  value: {{ printf "%s/api/v4" (include "bootstrap-tenant.gitlabHost" .) | quote }}
+- name: GITLAB_TOKEN
+  valueFrom:
+    secretKeyRef:
+      name: gitlab-pac-token
+      key: token
+- name: TPA_URL
+  value: {{ include "bootstrap-tenant.tpaUrl" . | quote }}
+- name: TPA_CLIENT_ID
+  value: {{ .Values.tpa.oidc.cliClientId | quote }}
+- name: TPA_CLIENT_SECRET
+  valueFrom:
+    secretKeyRef:
+      name: oidc-cli
+      key: client-secret
+- name: KC_TOKEN_URL
+  value: {{ printf "%s/realms/%s/protocol/openid-connect/token" (include "bootstrap-tenant.keycloakUrl" .) .Values.keycloak.realm | quote }}
+- name: SNOW_URL
+  value: {{ include "bootstrap-tenant.snowSvcUrl" . | quote }}
+- name: RENOVATE_NAMESPACE
+  value: {{ include "bootstrap-tenant.renovateNamespace" . | quote }}
+- name: NEXUS_HOST
+  value: {{ include "bootstrap-tenant.nexusRouteUrl" . | trimPrefix "https://" | quote }}
+- name: NEXUS_SECRET_NAMESPACE
+  value: {{ include "bootstrap-tenant.nexusNamespace" . | quote }}
+- name: FACTORY_BASE
+  value: {{ include "bootstrap-tenant.devspacesFactoryBase" . | quote }}
+- name: WORKSPACE_NAME
+  value: {{ include "bootstrap-tenant.devspacesWorkspaceName" . | quote }}
+- name: DEVSPACES_NS
+  value: {{ include "bootstrap-tenant.devspacesNamespace" . | quote }}
+{{- end -}}

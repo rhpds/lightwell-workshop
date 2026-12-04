@@ -8,7 +8,7 @@ same change.
 - **HANDOFF.md** — short operational list (what’s done / next / gotchas).
 - **ADR.md** — why we chose it (context, decision, consequences).
 
-Last synced with HANDOFF: 2026-12-04 (ADR-092 kill RenovateJob after MR opens)
+Last synced with HANDOFF: 2026-12-04 (ADR-093 multi-step intake + brief)
 
 ---
 
@@ -882,6 +882,17 @@ Copy and fill for each new decision:
 | **Consequences** | Image grows (~200MB+). Apply Sandboxes need cluster DNS to tenant Nexus. Extends ADR-079 / ADR-013. |
 | **Status** | Done |
 
+## ADR-093 — Multi-step lightwell-intake + intake-owned backport brief
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-04 |
+| **Title** | Split `lightwell-intake` into Pipeline tasks; generate backport brief after TPA |
+| **Context** | Monolith intake hid failures in one log stream. Publish-time briefs (ADR-091) raced the Nexus webhook (intake often ran before the brief ConfigMap existed) and could not list TPA-affected apps. |
+| **Decision** | (1) Pipeline tasks: `create-parent` → `query-tpa` → `generate-brief` → `create-children` → `create-renovate` (`INTAKE_STEP`). Shared workspace is a **per-PipelineRun PVC** (`volumeClaimTemplate` 64Mi) — `emptyDir` does not cross TaskRun pods. (2) `generate-brief` prefers a curated/publish ConfigMap key when present; otherwise builds markdown from TPA blast + `api.osv.dev` enrichment and writes `lightwell-backport-briefs`, then attaches to parent/children. (3) `create-renovate` is the failing task when the plan is not ok so brief still lands on the parent. |
+| **Consequences** | Console shows per-task logs. Chart must roll Pipeline + TriggerTemplate + script ConfigMap (ADR-051). PVC deleted with the PipelineRun. Publish may still store fixtures; intake is source of truth for attach. Agent-authored narrative remains future work. |
+| **Relates** | [ADR-091](#adr-091--publish-time-backport-brief-attached-to-snow), [ADR-069](#adr-069--tekton-runs-are-the-remediation-control-plane) |
+
 ## ADR-092 — Delete intake RenovateJob once its MR is open
 
 | Field | Content |
@@ -889,8 +900,8 @@ Copy and fill for each new decision:
 | **Date** | 2026-12-04 |
 | **Title** | Lifecycle bridge deletes `lw-{app}` RenovateJob when a Lightwell/Renovate MR opens |
 | **Context** | Intake creates a scheduled RenovateJob (`*/5`) per platform app. After Renovate opens the bump MR the job keeps running and can reopen noise or fight later demo resets. `reset-demo-repos.sh` was the only cleanup. Module 2’s student job (`renovate-{guid}`) must stay untouched. |
-| **Decision** | `cicd-eda-bridge` polls MRs on `APP_PATHS`. When an MR looks Lightwell/Renovate (`source_branch` `renovate/*`, title `[Lightwell]`, or author contains `renovate`), delete `RenovateJob/lw-{app-slug}` in `user-{guid}-renovate` as soon as the MR is **opened**; also on **merge** and on prime catch-up if a leftover job remains after a merged Lightwell MR. Idempotent (404 OK). RBAC: Role in the renovate namespace for get/list/delete. Module 2’s `renovate-{guid}` job is never targeted. |
-| **Consequences** | Chart must roll bridge ConfigMap + RoleBinding; existing tenants need apply/rollout (ADR-051). Re-intake recreates the job for the next GAV. |
+| **Decision** | `cicd-eda-bridge` polls MRs on `APP_PATHS`. When an MR looks Lightwell/Renovate (`source_branch` `renovate/*`, title `[Lightwell]`, or author contains `renovate`), delete `RenovateJob/lw-{app-slug}` in `user-{guid}-renovate` as soon as the MR is **opened**; also when that MR is observed as **newly merged**. Do **not** delete merely because an older Lightwell MR is already merged — that races the next intake job before Renovate opens. Idempotent (404 OK). RBAC: Role in the renovate namespace for get/list/delete. Module 2’s `renovate-{guid}` job is never targeted. |
+| **Consequences** | Chart must roll bridge ConfigMap + RoleBinding; existing tenants need apply/rollout (ADR-051). Re-intake recreates the job for the next GAV. Leftover pre-ADR jobs after a hand-merge may need a one-shot delete (or wait until the next open/merge cycle). |
 | **Relates** | [ADR-090](#adr-090--tekton-lifecycle-snow-close-out-apply-completion-note-plan-issue-close), [ADR-012](#adr-012--renovate-for-deterministic-remediation) |
 
 ## ADR-091 — Publish-time backport brief attached to SNOW
