@@ -164,6 +164,7 @@ class RunIntakeTest(unittest.TestCase):
             mock.patch.object(intake, "snow_create", create),
             mock.patch.object(intake, "snow_comment", comment),
             mock.patch.object(intake, "gitlab_policy", policy),
+            mock.patch.object(intake, "kube_read_backport_brief", lambda *_a, **_k: None),
             mock.patch.object(
                 intake,
                 "tpa_affected",
@@ -199,6 +200,7 @@ class RunIntakeTest(unittest.TestCase):
         with (
             mock.patch.object(intake, "snow_create", lambda *_a, **_k: "INC0001"),
             mock.patch.object(intake, "snow_comment", lambda *_a, **_k: None),
+            mock.patch.object(intake, "kube_read_backport_brief", lambda *_a, **_k: None),
             mock.patch.object(intake, "tpa_affected", lambda *_a, **_k: []),
         ):
             result = intake.run_intake(

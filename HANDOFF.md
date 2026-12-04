@@ -8,7 +8,7 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
-Last updated: 2026-12-04 (ADR-090 Tekton SNOW lifecycle + apply completion + issue close)
+Last updated: 2026-12-04 (ADR-091 SNOW backport-brief attachments)
 
 ## Where the pieces live
 
@@ -24,6 +24,14 @@ Last updated: 2026-12-04 (ADR-090 Tekton SNOW lifecycle + apply completion + iss
 | PR failure adapt-plan (plan issue → `/approve-plan` on issue → push onto Renovate MR; Dev Spaces on re-fail) | OpenSpec [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/) · [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction) · [ADR-082](ADR.md#adr-082--one-mr-adapt-plan-approve-on-issue) · [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure) · E2E `qa-automation/test-adapt-plan-flow.sh` · agent/runner in `rhpds/lw-sdlc-opencode` |
 
 ## Recently done
+
+- **Backport brief → SNOW attachments (4 Dec, ADR-091).** Took snow
+  Attachment API from workshop `v2-main` `846eecd` (not a hand-roll);
+  `publish-remediation.sh` stores brief in `lightwell-backport-briefs`;
+  intake attaches on ticket create; bridge re-attaches before resolve.
+  Curated `org.json_json_20220320.0.0.rhlw-00003.md` fixture. Smoked on
+  `snow-8qwsl` (INC0023254 after pull).
+  → [ADR-091](ADR.md#adr-091--publish-time-backport-brief-attached-to-snow)
 
 - **Remediation lifecycle gaps (4 Dec, ADR-090).** Tekton `cicd-eda-bridge`
   redeployed for SNOW comments/Resolved + plan-issue close on MR merge;
@@ -728,6 +736,11 @@ Orchestrator → MR Verifier, ~90s from trigger to MR.
   → [ADR-017](ADR.md#adr-017--keyless-signing-via-tas--tekton-chains)
 
 ## Next up
+
+00am. **Chart-sync ADR-091 to other tenants.** `8qwsl` has live snow-mock +
+   bridge + intake script + brief CM; `2tj57`/others still need ConfigMap
+   rolls (or Argo sync of bootstrap-tenant) so publish→attach works there.
+   → [ADR-091](ADR.md#adr-091--publish-time-backport-brief-attached-to-snow)
 
 00al. **Roll ADR-090 live on all v8nml tenants.** Sync `lightwell-tenant-*`
    (bridge Deployment), rebuild/push `sdlc-opencode:v2-main`, prove benefits

@@ -16,3 +16,12 @@ Showroom ships the same binary at
 so `curl …/publish-remediation.sh | bash -s -- adapt-plan` can download it
 from the tenant Showroom route when `fixtures/` is not on disk. Keep both
 copies identical when updating the hard-stop build.
+
+## `backport-briefs/org.json_json_20220320.0.0.rhlw-00003.md`
+
+Library-level backport brief (Chuck / RA shape: methods changed, new nesting
+limit 512, `JSONException`). `publish-remediation.sh` stores it in ConfigMap
+`lightwell-backport-briefs` for intake + lifecycle to attach onto SNOW
+([ADR-091](../../ADR.md#adr-091--publish-time-backport-brief-attached-to-snow)).
+Mirrored under Showroom attachments as
+`*.backport-brief.md`.

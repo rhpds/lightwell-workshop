@@ -860,6 +860,148 @@ if [ -n "${EMBED_BUILDER}" ]; then
   rm -f "${EMBED_BUILDER}"
 fi
 
+# --- Backport brief (library-level; ADR-091) ---------------------------------
+# One brief per Lightwell GAV, stored in build-{guid} ConfigMap
+# lightwell-backport-briefs for intake + lifecycle to attach onto SNOW.
+BRIEF_KEY="${GROUP_ID}_${ARTIFACT_ID}_${RHLW_VERSION}.md"
+BRIEF_FILE=$(mktemp)
+BRIEF_SRC=""
+BRIEF_FIXTURE=""
+if [ -n "${SCRIPT_DIR}" ] && [ -f "${SCRIPT_DIR}/fixtures/backport-briefs/${BRIEF_KEY}" ]; then
+  BRIEF_FIXTURE="${SCRIPT_DIR}/fixtures/backport-briefs/${BRIEF_KEY}"
+elif [ -n "${SCRIPT_DIR}" ] && [ -f "${SCRIPT_DIR}/${BRIEF_KEY}" ]; then
+  BRIEF_FIXTURE="${SCRIPT_DIR}/${BRIEF_KEY}"
+fi
+
+if [ -n "${BRIEF_FIXTURE}" ]; then
+  cp "${BRIEF_FIXTURE}" "${BRIEF_FILE}"
+  BRIEF_SRC="fixture ${BRIEF_FIXTURE}"
+elif [ "${GROUP_ID}" = "org.json" ] && [ "${ARTIFACT_ID}" = "json" ] \
+  && [[ "${RHLW_VERSION}" == *rhlw-00003* ]]; then
+  # Curated Chuck/junction brief when curl|bash has no fixtures tree.
+  cat >"${BRIEF_FILE}" <<'BRIEF_EOF'
+# Backport brief — org.json:json:20220320.0.0.rhlw-00003
+
+Library-level note for Lightwell rebuild of `org.json:json:20220320`
+(CVE-2022-45688 / GHSA-pfh2-hfmq-phg5). Written once at publish time; every
+affected app reuses this brief (call-site map / adapt-plan / ServiceNow).
+
+## Coordinates
+
+| Field | Value |
+|-------|-------|
+| Upstream | `org.json:json:20220320` |
+| Remediated | `org.json:json:20220320.0.0.rhlw-00003` |
+| CVE | CVE-2022-45688 |
+| Advisory | GHSA-pfh2-hfmq-phg5 |
+| Failure mode fixed | Stack overflow DoS via crafted XML/JSON |
+
+## What changed
+
+- New nesting limit: `DEFAULT_MAXIMUM_NESTING_DEPTH = 512`
+- `JSONML.parse` (and related XML/JSONML entry points) track depth while parsing
+- Pathological nesting no longer blows the stack; it fails closed at the limit
+
+## Methods / surfaces to re-check
+
+Primary sinks (apps that call these must be reviewed against the new limit):
+
+- `org.json.JSONML.toJSONArray`
+- `org.json.JSONML.toJSONObject`
+- `org.json.XML.toJSONObject`
+
+Public API surface is otherwise unchanged. Optional overloads may accept an
+explicit nesting-depth config; callers that omit it get the default of 512.
+
+## Inputs that parse differently
+
+- Deeply nested XML/JSONML that previously parsed (or threw `StackOverflowError`)
+  now fails when depth exceeds 512
+- Realistic partner payloads well under the limit continue to parse
+
+## New exception / limit
+
+On overflow of the nesting budget the library raises:
+
+```text
+org.json.JSONException: Maximum nesting depth of 512 reached
+```
+
+instead of an unbounded `StackOverflowError`.
+
+## App impact
+
+Call sites that assumed unbounded nesting will break. Automated tests that
+assert “600 levels of nesting still parse” are asserting **unsafe** behaviour
+and must be flipped to expect rejection (or capped input) when pinning the
+remediated GAV.
+
+## How to use this brief
+
+1. Map app call sites against the methods above
+2. Confirm inputs cannot exceed depth 512 (or catch `JSONException` at the boundary)
+3. Update integration tests that encoded the old “must still parse” contract
+BRIEF_EOF
+  BRIEF_SRC="embedded org.json junction brief"
+else
+  CVE_LINE="${CVE_OVERRIDE:-${CVE_ARRAY[0]:-unknown}}"
+  cat >"${BRIEF_FILE}" <<BRIEF_EOF
+# Backport brief — ${GROUP_ID}:${ARTIFACT_ID}:${RHLW_VERSION}
+
+Library-level note for Lightwell rebuild of \`${GROUP_ID}:${ARTIFACT_ID}:${BASE_VERSION}\`.
+Generated at publish time (${DESCRIPTION}).
+
+## Coordinates
+
+| Field | Value |
+|-------|-------|
+| Upstream | \`${GROUP_ID}:${ARTIFACT_ID}:${BASE_VERSION}\` |
+| Remediated | \`${GROUP_ID}:${ARTIFACT_ID}:${RHLW_VERSION}\` |
+| CVE | ${CVE_LINE} |
+
+## What changed
+
+See the OSV advisory published to Trusted Profile Analyzer for this GAV
+(\`RHLW-*\` id for ${CVE_LINE}). Diff upstream vs Lightwell sources for
+methods changed, inputs that parse differently, and new exceptions or limits.
+
+## App impact
+
+Map call sites against remediated methods before promoting. Prefer catching
+new checked failure modes at the app boundary rather than asserting the old
+unsafe contract in tests.
+BRIEF_EOF
+  BRIEF_SRC="generic template"
+fi
+
+BRIEF_NS="build-${GUID}"
+BRIEF_CM="lightwell-backport-briefs"
+echo ""
+echo "=== Storing backport brief (${BRIEF_SRC}) ==="
+if oc get configmap "${BRIEF_CM}" -n "${BRIEF_NS}" -o json >"${BRIEF_FILE}.cm.json" 2>/dev/null; then
+  python3 - "${BRIEF_FILE}.cm.json" "${BRIEF_KEY}" "${BRIEF_FILE}" <<'PY'
+import json, pathlib, sys
+cm_path, key, brief_path = sys.argv[1], sys.argv[2], sys.argv[3]
+cm = json.loads(pathlib.Path(cm_path).read_text())
+cm.setdefault("data", {})[key] = pathlib.Path(brief_path).read_text()
+# Drop status so apply stays clean
+cm.pop("status", None)
+pathlib.Path(cm_path).write_text(json.dumps(cm))
+PY
+  if oc apply -f "${BRIEF_FILE}.cm.json" >/dev/null; then
+    echo "  ConfigMap ${BRIEF_NS}/${BRIEF_CM} key=${BRIEF_KEY}"
+  else
+    echo "  WARN: failed to update ConfigMap ${BRIEF_CM}" >&2
+  fi
+  rm -f "${BRIEF_FILE}.cm.json"
+elif oc create configmap "${BRIEF_CM}" -n "${BRIEF_NS}" \
+    --from-file="${BRIEF_KEY}=${BRIEF_FILE}" >/dev/null; then
+  echo "  ConfigMap ${BRIEF_NS}/${BRIEF_CM} key=${BRIEF_KEY}"
+else
+  echo "  WARN: failed to create ConfigMap ${BRIEF_CM} (brief not stored)" >&2
+fi
+rm -f "${BRIEF_FILE}"
+
 echo ""
 echo "=== Remediation published ==="
 echo ""
@@ -868,4 +1010,6 @@ echo "          https://${NEXUS_HOST}/repository/${REPO}"
 echo ""
 echo "  TPA:    ${CVE_COUNT} advisories published"
 echo "          https://${TPA_HOST}"
+echo ""
+echo "  Brief:  ${BRIEF_NS}/${BRIEF_CM} → ${BRIEF_KEY}"
 echo ""

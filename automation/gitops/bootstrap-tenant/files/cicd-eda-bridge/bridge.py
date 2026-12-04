@@ -60,6 +60,7 @@ DEPLOY_GITLAB_PATH = os.environ.get(
     "DEPLOY_GITLAB_PATH", f"acme-{GUID}/acme-deployment"
 )
 SNOW_MAP_NAME = os.environ.get("SNOW_MAP_NAME", "lightwell-snow-map")
+BRIEF_CM_NAME = os.environ.get("BRIEF_CM_NAME", "lightwell-backport-briefs")
 
 _PROMOTE_RE = re.compile(r"promote\s+([a-z0-9][a-z0-9-]*)\s+to\s+", re.I)
 _MARKER_RE = re.compile(
@@ -245,6 +246,93 @@ def snow_comment(number: str, text: str) -> bool:
     ok = code in (200, 201)
     print(f"snow comment {number}: HTTP {code}")
     return ok
+
+
+def brief_key_from_gav(gav: str) -> str:
+    # group:artifact:version → group_artifact_version.md
+    parts = (gav or "").split(":")
+    if len(parts) >= 3:
+        return f"{parts[0]}_{parts[1]}_{':'.join(parts[2:])}.md"
+    return ""
+
+
+def load_backport_brief(snow_map: dict[str, Any]) -> tuple[str, str]:
+    """Return (file_name, markdown) from publish-time ConfigMap, or ("", "")."""
+    gav = str(snow_map.get("gav") or "")
+    key = brief_key_from_gav(gav)
+    if not key:
+        for g, entry in (snow_map.get("gavs") or {}).items():
+            if isinstance(entry, dict) and (entry.get("parent") or entry.get("children")):
+                key = brief_key_from_gav(str(g))
+                if key:
+                    gav = str(g)
+                    break
+    if not key:
+        return "", ""
+    code, cm = k8s_request(
+        "GET", f"/api/v1/namespaces/{BUILD_NS}/configmaps/{BRIEF_CM_NAME}"
+    )
+    if code != 200:
+        print(f"backport brief ConfigMap missing: HTTP {code}")
+        return key, ""
+    text = ((cm.get("data") or {}).get(key) or "").strip()
+    return key, text
+
+
+def snow_list_attachments(number: str) -> list[dict[str, Any]]:
+    if not SNOW_URL or not number:
+        return []
+    code, body = http_json(
+        "GET", f"{SNOW_URL}/api/v1/incidents/{number}/attachments"
+    )
+    if code != 200:
+        return []
+    result = body.get("result") if isinstance(body, dict) else None
+    return result if isinstance(result, list) else []
+
+
+def snow_attach_brief(number: str, file_name: str, content: str) -> tuple[str | None, bool]:
+    """Ensure brief is on the ticket; return (sys_id, newly_uploaded)."""
+    if not SNOW_URL or not number or not file_name or not content:
+        return None, False
+    for item in snow_list_attachments(number):
+        if (
+            isinstance(item, dict)
+            and item.get("file_name") == file_name
+            and item.get("sys_id")
+        ):
+            return str(item["sys_id"]), False
+    code, body = http_json(
+        "POST",
+        f"{SNOW_URL}/api/v1/incidents/{number}/attachments",
+        {
+            "file_name": file_name,
+            "content_type": "text/markdown",
+            "data": base64.b64encode(content.encode("utf-8")).decode("ascii"),
+            "uploaded_by": "lightwell.ao",
+        },
+    )
+    if code not in (200, 201):
+        print(f"snow attach {number}/{file_name}: HTTP {code} {body}")
+        return None, False
+    try:
+        sys_id = str((body.get("result") or {}).get("sys_id") or "")
+    except AttributeError:
+        sys_id = ""
+    print(f"snow attach {number}/{file_name}: HTTP {code} sys_id={sys_id}")
+    return (sys_id or None), True
+
+
+def ensure_brief_on_ticket(number: str, file_name: str, content: str) -> None:
+    """Attach publish-time brief before resolve (idempotent; comment only on upload)."""
+    sys_id, created = snow_attach_brief(number, file_name, content)
+    if not sys_id or not created:
+        return
+    link = f"/api/v1/incidents/{number}/attachments/{sys_id}"
+    snow_comment(
+        number,
+        f"Publish-time backport brief (pre-resolve): [{file_name}]({link})",
+    )
 
 
 def snow_resolve(number: str, notes: str) -> bool:
@@ -593,6 +681,14 @@ def maybe_resolve_promoted_apps(
             f"Remediation rollout Healthy for `{path}` "
             f"(Deployment Healthy; Argo {ACME_APP} @ {revision[:12]})."
         )
+        brief_name, brief_body = load_backport_brief(snow_map)
+        if brief_name and brief_body:
+            if child:
+                ensure_brief_on_ticket(child, brief_name, brief_body)
+            if parent:
+                ensure_brief_on_ticket(parent, brief_name, brief_body)
+        elif brief_name:
+            print(f"resolve: brief key {brief_name} empty in {BRIEF_CM_NAME}")
         if child:
             snow_resolve(child, note)
         if parent:

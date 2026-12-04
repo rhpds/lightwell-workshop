@@ -365,6 +365,98 @@ def snow_comment(snow_url: str, number: str, text: str) -> None:
         raise RuntimeError(f"snow comment failed: HTTP {status} {raw}")
 
 
+def brief_configmap_key(group: str, artifact: str, version: str) -> str:
+    """ConfigMap data key for a publish-time backport brief (ADR-091)."""
+    return f"{group}_{artifact}_{version}.md"
+
+
+def kube_read_backport_brief(namespace: str, key: str) -> str | None:
+    base = os.environ.get("KUBERNETES_API", "https://kubernetes.default.svc")
+    url = f"{base}/api/v1/namespaces/{namespace}/configmaps/lightwell-backport-briefs"
+    status, raw = _kube("GET", url)
+    if status != 200:
+        return None
+    try:
+        data = (json.loads(raw).get("data") or {})
+    except (json.JSONDecodeError, TypeError, AttributeError):
+        return None
+    text = data.get(key)
+    return text if isinstance(text, str) and text.strip() else None
+
+
+def snow_list_attachments(snow_url: str, number: str) -> list[dict]:
+    status, raw = _request(
+        "GET", f"{snow_url.rstrip('/')}/api/v1/incidents/{number}/attachments"
+    )
+    if status != 200:
+        return []
+    try:
+        result = json.loads(raw).get("result") or []
+    except (json.JSONDecodeError, TypeError, AttributeError):
+        return []
+    return result if isinstance(result, list) else []
+
+
+def snow_attach_file(
+    snow_url: str,
+    number: str,
+    *,
+    file_name: str,
+    content: str,
+    content_type: str = "text/markdown",
+    uploaded_by: str = "lightwell.ao",
+) -> str | None:
+    """Upload (or reuse) an attachment; return sys_id."""
+    for item in snow_list_attachments(snow_url, number):
+        if isinstance(item, dict) and item.get("file_name") == file_name and item.get("sys_id"):
+            return str(item["sys_id"])
+    payload = {
+        "file_name": file_name,
+        "content_type": content_type,
+        "data": base64.b64encode(content.encode("utf-8")).decode("ascii"),
+        "uploaded_by": uploaded_by,
+    }
+    status, raw = _request(
+        "POST",
+        f"{snow_url.rstrip('/')}/api/v1/incidents/{number}/attachments",
+        payload,
+    )
+    if status not in (200, 201):
+        print(f"WARN: snow attach failed: HTTP {status} {raw}", file=sys.stderr)
+        return None
+    try:
+        return str(json.loads(raw)["result"]["sys_id"])
+    except (json.JSONDecodeError, KeyError, TypeError) as exc:
+        print(f"WARN: snow attach response parse failed: {exc}", file=sys.stderr)
+        return None
+
+
+def snow_attach_brief_with_comment(
+    snow_url: str,
+    number: str,
+    *,
+    file_name: str,
+    content: str,
+    created_by: str = "lightwell-intake",
+) -> bool:
+    sys_id = snow_attach_file(
+        snow_url,
+        number,
+        file_name=file_name,
+        content=content,
+        uploaded_by=created_by,
+    )
+    if not sys_id:
+        return False
+    link = f"/api/v1/incidents/{number}/attachments/{sys_id}"
+    snow_comment(
+        snow_url,
+        number,
+        f"Backport brief attached: [{file_name}]({link})",
+    )
+    return True
+
+
 def _kube(method: str, url: str, body: dict | None = None) -> tuple[int, str]:
     token_path = "/var/run/secrets/kubernetes.io/serviceaccount/token"
     ca = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
@@ -513,6 +605,22 @@ def run_intake(
         found.append(AppPolicy(app, policy, valid))
     decision = plan_apps(found)
     snow_comment(snow_url, parent, decision.comment)
+    brief_key = brief_configmap_key(group, artifact, version)
+    brief_body = kube_read_backport_brief(f"build-{guid}", brief_key)
+    if brief_body:
+        try:
+            snow_attach_brief_with_comment(
+                snow_url, parent, file_name=brief_key, content=brief_body
+            )
+            print(f"attached backport brief {brief_key} → {parent}")
+        except Exception as exc:  # noqa: BLE001 — ticket must still proceed
+            print(f"WARN: brief attach on parent failed: {exc}", file=sys.stderr)
+    else:
+        print(
+            f"WARN: no backport brief at build-{guid}/lightwell-backport-briefs "
+            f"key={brief_key} (publish should store it)",
+            file=sys.stderr,
+        )
     if not decision.ok:
         return IntakeResult(False, parent, {}, [], decision.comment, decision.error)
     children: dict[str, str] = {}
@@ -530,6 +638,16 @@ def run_intake(
             },
         )
         children[app.name] = number
+        if brief_body:
+            try:
+                snow_attach_brief_with_comment(
+                    snow_url, number, file_name=brief_key, content=brief_body
+                )
+            except Exception as exc:  # noqa: BLE001
+                print(
+                    f"WARN: brief attach on child {number} failed: {exc}",
+                    file=sys.stderr,
+                )
         jobs.append(
             renovate_job(
                 app=app.name,

@@ -8,7 +8,7 @@ same change.
 - **HANDOFF.md** — short operational list (what’s done / next / gotchas).
 - **ADR.md** — why we chose it (context, decision, consequences).
 
-Last synced with HANDOFF: 2026-12-04 (ADR-090 Tekton SNOW lifecycle + apply completion)
+Last synced with HANDOFF: 2026-12-04 (ADR-091 SNOW backport-brief attachments)
 
 ---
 
@@ -881,6 +881,17 @@ Copy and fill for each new decision:
 | **Decision** | Install `openjdk17-jdk` + `maven` in `lw-sdlc-opencode/container/Dockerfile` (`JAVA_HOME=/usr/lib/jvm/default-jvm`, local repo under `/tmp/.m2`). Ephemeral adapt-plan Sandboxes get `MAVEN_MIRROR_URL=http://nexus.lightwell-nexus-{guid}.svc:8081/repository/maven-public` and 3Gi limit so apply can resolve `.rhlw` artifacts the same way PaC does. |
 | **Consequences** | Image grows (~200MB+). Apply Sandboxes need cluster DNS to tenant Nexus. Extends ADR-079 / ADR-013. |
 | **Status** | Done |
+
+## ADR-091 — Publish-time backport brief attached to SNOW
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-04 |
+| **Title** | Library-level backport brief at publish; attach on intake and again before SNOW resolve |
+| **Context** | Chuck / RA call for a once-per-Lightwell-build **backport brief** (methods changed, inputs that parse differently, new exceptions). Workshop had OSV + app-side adapt-plan analysis but no first-class brief artifact on the ServiceNow ticket. Attachment API landed on workshop `v2-main` (`846eecd`, multipart + base64 JSON + UI). |
+| **Decision** | (1) Use the vendored snow-mock Attachment API from `v2-main` (not a parallel hand-roll). (2) `publish-remediation.sh` writes a markdown brief into ConfigMap `lightwell-backport-briefs` in `build-{guid}` (curated fixture for `org.json…rhlw-00003`; generic template otherwise). (3) Intake attaches the brief (+ link comment) on parent and children after ticket create. (4) `cicd-eda-bridge` re-attaches (idempotent by `file_name`) immediately before resolve so late publishes still land on the ticket. |
+| **Consequences** | Chart sync rolls `snow-mock-code`/`snow-mock-static` + bridge + intake script. Full RA (Nemotron diff → MCP `get_brief`) remains future work — curated junction brief is enough for the lab. |
+| **Relates** | [ADR-090](#adr-090--tekton-lifecycle-snow-close-out-apply-completion-note-plan-issue-close), [ADR-087](#adr-087--orgjson-junction-gav-must-be-the-hard-stop-jar) |
 
 ## ADR-090 — Tekton lifecycle: SNOW close-out, apply completion note, plan-issue close
 
