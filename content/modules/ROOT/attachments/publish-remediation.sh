@@ -9,7 +9,8 @@
 #
 # Example:
 #   ./publish-remediation.sh com.fasterxml.jackson.core:jackson-databind:2.13.5 rhlw-00001 "Jackson Databind"
-# Junction fixture (ADR-073) — note the 0.0 padding in the suffix:
+# Junction fixture (ADR-073 / ADR-087) — note the 0.0 padding; uses the
+# hard-stop jar from fixtures/ or REMEDIATED_JAR (never restamped upstream):
 #   ./publish-remediation.sh org.json:json:20220320 0.0.rhlw-00003 "org.json nesting" CVE-2022-45688
 #
 # CVE_IDS=CVE-2022-45688 overrides TPA search when the tenant CVE corpus
@@ -172,33 +173,64 @@ ${LICENSE_BLOCK}
 POMEOF
 echo "  POM created"
 
-# Build the remediated JAR from the real upstream artifact.
+# Build / select the remediated JAR.
 #
-# This used to publish a placeholder containing a single text file. That is
-# enough to make Maven resolve the bumped version, but the classes are not
-# there, so anything that actually runs the dependency fails -- the
-# integration tests in these apps go straight to "Failed to load H2 driver".
-# A Lightwell rebuild is the real library with a patch applied, so republish
-# the upstream jar under the .rhlw version and mark it.
+# Generic demos: restamp the upstream jar under the .rhlw version (classes
+# present so apps still run). ADR-073 junction (org.json nesting hard-stop)
+# MUST use a real remediated binary — restamping upstream leaves
+# SwiftMessageParserIT green and breaks the adapt-plan demo. Prefer, in order:
+#   1) REMEDIATED_JAR=/path/to.jar
+#   2) remediation-helper/fixtures/<g>-<a>-<rhlw>.jar (when SCRIPT_DIR known)
+#   3) ~/.m2/repository/.../<rhlw>/<a>-<rhlw>.jar
+#   4) restamp upstream (forbidden for the org.json junction GAV)
 echo "--- Creating JAR ---"
 JAR_FILE=$(mktemp)
-UPSTREAM_JAR="https://${NEXUS_HOST}/repository/maven-public/${GROUP_PATH}/${ARTIFACT_ID}/${BASE_VERSION}/${ARTIFACT_ID}-${BASE_VERSION}.jar"
-if curl -sfk --max-time 120 -o "${JAR_FILE}" "${UPSTREAM_JAR}" && [ -s "${JAR_FILE}" ]; then
-  echo "  Rebuilt from upstream ${ARTIFACT_ID} ${BASE_VERSION} ($(wc -c < "${JAR_FILE}" | tr -d ' ') bytes)"
-  # Stamp it so the remediated build is distinguishable from the original.
-  # mktemp, not a fixed path: the fleet test drives several tenants from one
-  # machine at once, and a shared name lets one tenant's version string end
-  # up stamped into another tenant's jar.
-  STAMP_FILE=$(mktemp)
-  printf 'Lightwell-Remediation: %s\nLightwell-Base-Version: %s\n' \
-    "${RHLW_VERSION}" "${BASE_VERSION}" > "${STAMP_FILE}"
-  python3 - "${JAR_FILE}" "${GROUP_ID}" "${ARTIFACT_ID}" "${RHLW_VERSION}" "${STAMP_FILE}" <<'PYEOF' || true
-import sys, zipfile, io
+JAR_SOURCE=""
+FIXTURE_NAME="${GROUP_ID}-${ARTIFACT_ID}-${RHLW_VERSION}.jar"
+M2_JAR="${HOME}/.m2/repository/${GROUP_PATH}/${ARTIFACT_ID}/${RHLW_VERSION}/${ARTIFACT_ID}-${RHLW_VERSION}.jar"
+FIXTURE_JAR=""
+if [ -n "${SCRIPT_DIR}" ] && [ -f "${SCRIPT_DIR}/fixtures/${FIXTURE_NAME}" ]; then
+  FIXTURE_JAR="${SCRIPT_DIR}/fixtures/${FIXTURE_NAME}"
+fi
+# Junction GAV — restamp is not a remediation (ADR-073 / ADR-087).
+IS_ORGJSON_JUNCTION=false
+if [ "${GROUP_ID}" = "org.json" ] && [ "${ARTIFACT_ID}" = "json" ] \
+   && [ "${BASE_VERSION}" = "20220320" ] && [[ "${RHLW_SUFFIX}" == *rhlw-00003* ]]; then
+  IS_ORGJSON_JUNCTION=true
+fi
+
+if [ -n "${REMEDIATED_JAR:-}" ] && [ -f "${REMEDIATED_JAR}" ]; then
+  cp "${REMEDIATED_JAR}" "${JAR_FILE}"
+  JAR_SOURCE="REMEDIATED_JAR=${REMEDIATED_JAR}"
+elif [ -n "${FIXTURE_JAR}" ]; then
+  cp "${FIXTURE_JAR}" "${JAR_FILE}"
+  JAR_SOURCE="fixture ${FIXTURE_JAR}"
+elif [ -f "${M2_JAR}" ]; then
+  cp "${M2_JAR}" "${JAR_FILE}"
+  JAR_SOURCE="local m2 ${M2_JAR}"
+elif [ "${IS_ORGJSON_JUNCTION}" = true ]; then
+  echo "ERROR: org.json junction requires the nesting hard-stop jar." >&2
+  echo "  Restamping upstream ${BASE_VERSION} leaves SwiftMessageParserIT green." >&2
+  echo "  Provide one of:" >&2
+  echo "    REMEDIATED_JAR=/path/to/json-${RHLW_VERSION}.jar" >&2
+  echo "    ${SCRIPT_DIR:-.}/fixtures/${FIXTURE_NAME}" >&2
+  echo "    ${M2_JAR}" >&2
+  rm -f "${JAR_FILE}"
+  exit 1
+else
+  UPSTREAM_JAR="https://${NEXUS_HOST}/repository/maven-public/${GROUP_PATH}/${ARTIFACT_ID}/${BASE_VERSION}/${ARTIFACT_ID}-${BASE_VERSION}.jar"
+  if curl -sfk --max-time 120 -o "${JAR_FILE}" "${UPSTREAM_JAR}" && [ -s "${JAR_FILE}" ]; then
+    JAR_SOURCE="restamped upstream ${ARTIFACT_ID} ${BASE_VERSION}"
+    # Stamp it so the remediated build is distinguishable from the original.
+    STAMP_FILE=$(mktemp)
+    printf 'Lightwell-Remediation: %s\nLightwell-Base-Version: %s\n' \
+      "${RHLW_VERSION}" "${BASE_VERSION}" > "${STAMP_FILE}"
+    python3 - "${JAR_FILE}" "${GROUP_ID}" "${ARTIFACT_ID}" "${RHLW_VERSION}" "${STAMP_FILE}" <<'PYEOF' || true
+import sys, zipfile
 jar_path, group_id, artifact_id, rhlw_version, stamp_path = sys.argv[1:6]
 props_path = f"META-INF/maven/{group_id}/{artifact_id}/pom.properties"
 with zipfile.ZipFile(jar_path, "r") as zin:
     entries = {i.filename: zin.read(i) for i in zin.infolist()}
-# Update pom.properties to reflect the rhlw version
 if props_path in entries:
     old = entries[props_path].decode("utf-8", "replace")
     new = "\n".join(
@@ -206,7 +238,6 @@ if props_path in entries:
         for line in old.splitlines()
     ) + "\n"
     entries[props_path] = new.encode("utf-8")
-# Also update the embedded pom.xml if present
 pom_path = f"META-INF/maven/{group_id}/{artifact_id}/pom.xml"
 if pom_path in entries:
     old = entries[pom_path].decode("utf-8", "replace")
@@ -218,16 +249,39 @@ with zipfile.ZipFile(jar_path, "w", zipfile.ZIP_DEFLATED) as zout:
     for name, data in entries.items():
         zout.writestr(name, data)
 PYEOF
-else
-  # No upstream jar to rebuild from. Fall back to a placeholder, but say so:
-  # the dependency will resolve and then fail at runtime.
-  echo "  WARN: could not fetch ${UPSTREAM_JAR}"
-  echo "        falling back to a placeholder -- the remediated dependency"
-  echo "        will resolve but will not run"
-  PLACEHOLDER_FILE=$(mktemp)
-  echo "remediated-${RHLW_VERSION}" > "${PLACEHOLDER_FILE}"
-  jar cf "${JAR_FILE}" "${PLACEHOLDER_FILE}" 2>/dev/null \
-    || python3 -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1],'w'); z.write(sys.argv[2],'lw-placeholder.txt'); z.close()" "${JAR_FILE}" "${PLACEHOLDER_FILE}"
+    rm -f "${STAMP_FILE}"
+  else
+    echo "  WARN: could not fetch ${UPSTREAM_JAR}"
+    echo "        falling back to a placeholder -- the remediated dependency"
+    echo "        will resolve but will not run"
+    JAR_SOURCE="placeholder"
+    PLACEHOLDER_FILE=$(mktemp)
+    echo "remediated-${RHLW_VERSION}" > "${PLACEHOLDER_FILE}"
+    jar cf "${JAR_FILE}" "${PLACEHOLDER_FILE}" 2>/dev/null \
+      || python3 -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1],'w'); z.write(sys.argv[2],'lw-placeholder.txt'); z.close()" "${JAR_FILE}" "${PLACEHOLDER_FILE}"
+    rm -f "${PLACEHOLDER_FILE}"
+  fi
+fi
+echo "  JAR source: ${JAR_SOURCE} ($(wc -c < "${JAR_FILE}" | tr -d ' ') bytes)"
+
+# Junction: refuse to publish a jar that lacks the nesting hard-stop marker.
+if [ "${IS_ORGJSON_JUNCTION}" = true ]; then
+  if ! python3 - "${JAR_FILE}" <<'PY'
+import sys, zipfile
+path = sys.argv[1]
+with zipfile.ZipFile(path) as z:
+    data = z.read("org/json/JSONML.class")
+if b"Maximum nesting depth" not in data:
+    raise SystemExit(1)
+PY
+  then
+    echo "ERROR: ${JAR_FILE} is not the nesting hard-stop build" >&2
+    echo "  (org/json/JSONML.class lacks 'Maximum nesting depth')." >&2
+    echo "  Refusing to publish a restamped upstream as ${RHLW_VERSION}." >&2
+    rm -f "${JAR_FILE}"
+    exit 1
+  fi
+  echo "  Verified nesting hard-stop marker in JSONML.class"
 fi
 echo "  JAR created"
 

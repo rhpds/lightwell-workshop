@@ -8,7 +8,7 @@ same change.
 - **HANDOFF.md** — short operational list (what’s done / next / gotchas).
 - **ADR.md** — why we chose it (context, decision, consequences).
 
-Last synced with HANDOFF: 2026-12-04 (ADR-083 remIQ deep-look on plan)
+Last synced with HANDOFF: 2026-12-04 (ADR-088 apply progress = MR commits)
 
 ---
 
@@ -764,7 +764,7 @@ Copy and fill for each new decision:
 | **Date** | 2026-12-02 |
 | **Title** | Failed `build-pull-request` opens a plan issue; `/approve-plan` or `/tweak-plan` starts apply on an ephemeral Agent Sandbox |
 | **Context** | Not-green validation needs an agent fix loop that scales on Agent Sandbox, but implementation must not run until a human gates the plan on the failure issue. Tekton must not park waiting for that person. |
-| **Decision** | (1) On not-green measured validation for a **non-adapt** MR, `report-validation` writes a failure bundle and **asynchronously** creates PipelineRun `adapt-plan` with `mode=plan`; parent ends **Failed**. (2) Each run creates its own `Sandbox/adapt-…` in `sdlc-{guid}`. (3) `MODE=plan` clones the MR head, fetches OSV from TPA when possible, runs remIQ-style rgctl classify/blast/taint, creates/updates the GitLab issue (deep-look sections + `/approve-plan`|`/tweak-plan`) via `gitlab_api.py` — does **not** implement — then comments on the Renovate MR ([ADR-083](#adr-083--remiq-deep-look-on-adapt-plan-tpa-osv--rgctl)). (4) Human gate = issue comment `/approve-plan` or `/tweak-plan …` → EventListener `adapt-plan-issue-note` starts `mode=apply|tweak` (approve on the issue only). (5) Apply/tweak uses the OpenCode agent under `src/main/`, `src/test/`, `REMEDIATION.md`, and **pushes onto the original Renovate MR branch** (one MR — [ADR-082](#adr-082--one-mr-adapt-plan-approve-on-issue)). (6) Never edit `pom.xml`. (7) Delete the ephemeral Sandbox when the runner exits. (8) Second failure after adapt applied → [ADR-072](#adr-072--dev-spaces-on-adapt-plan-re-failure). |
+| **Decision** | (1) On not-green measured validation for a **non-adapt** MR, `report-validation` writes a failure bundle and **asynchronously** creates PipelineRun `adapt-plan` with `mode=plan`; parent ends **Failed**. (2) Each run creates its own `Sandbox/adapt-…` in `sdlc-{guid}`. (3) `MODE=plan` deep-looks **main** (+ MR stock report per [ADR-086](#adr-086--adapt-plan-deep-look-on-main--mr-already-fixed-report)), fetches OSV from TPA when possible, creates/updates the GitLab issue (deep-look sections + `/approve-plan`|`/tweak-plan`) via `gitlab_api.py` — does **not** implement — then comments on the Renovate MR ([ADR-083](#adr-083--remiq-deep-look-on-adapt-plan-tpa-osv--rgctl)). (4) Human gate = issue comment `/approve-plan` or `/tweak-plan …` → EventListener `adapt-plan-issue-note` starts `mode=apply|tweak` (approve on the issue only). (5) Apply/tweak uses the OpenCode agent under `src/main/`, `src/test/`, `REMEDIATION.md`, and **pushes onto the original Renovate MR branch** (one MR — [ADR-082](#adr-082--one-mr-adapt-plan-approve-on-issue)). (6) Never edit `pom.xml`. (7) Delete the ephemeral Sandbox when the runner exits. (8) Second failure after adapt applied → [ADR-072](#adr-072--dev-spaces-on-adapt-plan-re-failure). |
 | **Consequences** | Plan is reliable without model tool-permission flakes; apply/tweak still need LLM. Requires issue Note Hook + EL, Pipeline params `mode`/`issue-iid`/`comment-body`, and image tag with the gated runner. E2E: `qa-automation/test-adapt-plan-flow.sh`. Spec: [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/). |
 | **Relates** | [ADR-069](#adr-069--tekton-runs-are-the-remediation-control-plane), [ADR-067](#adr-067--use-the-red-hat-build-of-agent-sandbox), [ADR-072](#adr-072--dev-spaces-on-adapt-plan-re-failure), [ADR-082](#adr-082--one-mr-adapt-plan-approve-on-issue), [PIPELINE-FLOW.md](PIPELINE-FLOW.md) |
 
@@ -882,6 +882,42 @@ Copy and fill for each new decision:
 | **Consequences** | Image grows (~200MB+). Apply Sandboxes need cluster DNS to tenant Nexus. Extends ADR-079 / ADR-013. |
 | **Status** | Done |
 
+## ADR-088 — apply progress is MR commits, not worktree dirt
+
+| Field | Value |
+|---|---|
+| **Status** | Accepted (fix pending in `lw-sdlc-opencode`) |
+| **Date** | 2026-12-04 |
+| **Title** | Idle nudge / apply success must key off Renovate MR commits |
+| **Context** | On 2tj57, `/approve-plan` for #11 ran `adapt-apply-7hllv` (MODE=apply, `mr_iid=25` hydrated). The LLM idled after exploratory reads with **no** edit/commit/push. The runner’s single “nudge if no progress” path uses `git status --porcelain`, but prep already ran `rgctl discover . --full`, which writes `.rgctl/` under the clone — porcelain is never empty, so the nudge is skipped and the PipelineRun still **Succeeded**. |
+| **Decision** | (1) “Progress” for apply/tweak = commits on the Renovate MR branch ahead of the pre-apply HEAD (and/or remIQ status notes), **not** any dirty worktree. (2) Ignore `.rgctl/` (gitignore or exclude from the check). (3) If still no MR push after the one nudge, fail the apply run (do not report Succeeded). |
+| **Consequences** | Patch `adapt-plan-autonomous.sh` in `lw-sdlc-opencode`, rebuild `sdlc-opencode`, re-prove `/approve-plan` on !25/#11. Extends ADR-070 / ADR-082. |
+| **Relates** | [ADR-070](#adr-070--build-pull-request-failure-adapt-plan-junction), [ADR-082](#adr-082--one-mr-adapt-plan-approve-on-issue) |
+
+## ADR-087 — org.json junction GAV must be the hard-stop jar
+
+| Field | Value |
+|---|---|
+| **Status** | Accepted |
+| **Date** | 2026-12-04 |
+| **Title** | Do not restamp upstream `org.json` for the adapt-plan junction |
+| **Context** | `publish-remediation.sh` restamps upstream jars under `.rhlw` so Maven resolves and apps still run. For ADR-073 that made PaC green: Nexus `20220320.0.0.rhlw-00003` had the same `JSONML.class` as upstream, so `SwiftMessageParserIT.pathologicalNestingStillParses` passed and adapt-plan never fired. Docs already preferred the real hard-stop jar; the script did not enforce it. |
+| **Decision** | (1) Vendor the nesting hard-stop binary at `remediation-helper/fixtures/org.json-json-20220320.0.0.rhlw-00003.jar`. (2) For GAV `org.json:json:20220320` + suffix containing `rhlw-00003`, publish prefers `REMEDIATED_JAR` → fixture → `~/.m2`, and **refuses** to restamp upstream. (3) Before upload, verify `JSONML.class` contains `Maximum nesting depth`. Other GAVs may still restamp. |
+| **Consequences** | Junction demos stay red until adapt. Operators must ship/update the fixture when the hard-stop build changes. Proven on `2tj57` MR !24 after replace: IT fails with depth 512 → adapt-plan started. |
+| **Relates** | [ADR-073](#adr-073--wire-transfer-orgjson-adapt-plan-junction-fixture), [PIPELINE-FLOW.md](PIPELINE-FLOW.md) |
+
+## ADR-086 — adapt-plan deep-look on main + MR already-fixed report
+
+| Field | Value |
+|---|---|
+| **Status** | Accepted |
+| **Date** | 2026-12-04 |
+| **Title** | Plan issue from main deep-look; MR stock analysis for “already fixed” |
+| **Context** | Analyzing the Renovate MR head with stock OSV early-exits `not_affected` (pom already at `fixed`), so the plan issue lost taint/boundaries. Rewriting `fixed`→`last_affected` on the MR head recovered reachability but mixed “what’s broken” with “what Renovate already did.” Operators want the plan to match a main-branch probe (#9) and a clear report of the pom-only MR delta. |
+| **Decision** | (1) `MODE=plan` clones the **default branch (main)** and runs remIQ deep-look there (optional reachability rewrite + sink-first taint + `blast-radius --classify-boundary`) — that analysis fills Verdict / call sites / taint / boundaries / OpenSpec. (2) A second pass checks out the Renovate MR head and runs **stock** OSV analyze (no rewrite) plus pom/diff comparison → issue section **What the Renovate MR already fixed** (usually the version bump + `not_affected`). (3) Bundle `dependency.previous` = main version, `dependency.version` = MR proposed version. (4) Apply/tweak still implements on the Renovate MR ([ADR-082](#adr-082--one-mr-adapt-plan-approve-on-issue)). Shared runner: `remiq_deep_look.sh`. |
+| **Consequences** | Plan Sandboxes run discover/analyze twice (longer). Issue body always distinguishes baseline vs MR. Rebuild `sdlc-opencode`. Amends ADR-083; clarifies ADR-085 reachability caveat. |
+| **Relates** | [ADR-083](#adr-083--remiq-deep-look-on-adapt-plan-tpa-osv--rgctl), [ADR-085](#adr-085--publish-remediation-osv-enrichment--demo-sinks), [ADR-082](#adr-082--one-mr-adapt-plan-approve-on-issue) |
+
 ## ADR-083 — remIQ deep-look on adapt-plan (TPA OSV + rgctl)
 
 | Field | Content |
@@ -889,9 +925,9 @@ Copy and fill for each new decision:
 | **Date** | 2026-12-04 |
 | **Title** | Plan mode classifies the vulnerability before proposing adapts |
 | **Context** | A red PaC run after a Renovate bump is not enough narrative for the lab: students need to see that remIQ took a deep look (advisory, reachability, blast, communities) before asking for `/approve-plan`. remIQ’s `remediation-orchestrate` does that with OSV + skills; Lightwell must keep **pom.xml** Renovate-owned. |
-| **Decision** | (1) Failure bundles carry `dependency` + optional `cve_id` from the MR. (2) `MODE=plan` clones the Renovate MR head, fetches an OSV document from tenant TPA when possible (`tpa_fetch_osv.py` + `oidc-cli`), runs `rgctl discover . --full` / triage / deps check / `vuln analyze --with-cfg --with-taint` / blast-radius, and lists TPA SBOM **affected communities**. (3) The GitLab issue uses the remIQ section layout (Verdict, call sites, taint paths, wave plan, communities, exact test failures, OpenSpec tasks) — tasks never bump the pom. (4) Apply still pushes onto the same MR ([ADR-082](#adr-082--one-mr-adapt-plan-approve-on-issue)). Missing TPA/OSV is best-effort: issue still opens from CI failures. (5) Adapt Sandbox `imagePullPolicy: Always` so deep-look is not served from a stale `:v2-main` node cache. |
-| **Consequences** | Plan Sandboxes need TPA URL + client credentials (synced `oidc-cli` into `sdlc-{guid}`). Plan runs longer (clone + `--full` graph). Rebuild `sdlc-opencode`; refresh `adapt-plan` Pipeline + re-seed Acme PaC. Extends ADR-070 / ADR-079 / ADR-082. |
-| **Relates** | [ADR-070](#adr-070--build-pull-request-failure-adapt-plan-junction), [ADR-079](#adr-079--remiq-shaped-adapt-plan--rgctl-knowledge-graph), [ADR-082](#adr-082--one-mr-adapt-plan-approve-on-issue) |
+| **Decision** | (1) Failure bundles carry `dependency` + optional `cve_id` from the MR. (2) `MODE=plan` fetches OSV from tenant TPA when possible (`tpa_fetch_osv.py` + `oidc-cli`), runs remIQ deep-look, and lists TPA SBOM **affected communities**. **Baseline amended by [ADR-086](#adr-086--adapt-plan-deep-look-on-main--mr-already-fixed-report):** deep-look for the plan body is on **main**; MR head gets a stock pass for the already-fixed report. (3) The GitLab issue uses the remIQ section layout (Verdict, MR already-fixed, call sites, taint paths, wave plan, communities, exact test failures, OpenSpec tasks) — tasks never bump the pom. (4) Apply still pushes onto the same MR ([ADR-082](#adr-082--one-mr-adapt-plan-approve-on-issue)). Missing TPA/OSV is best-effort: issue still opens from CI failures. (5) Adapt Sandbox `imagePullPolicy: Always` so deep-look is not served from a stale `:v2-main` node cache. |
+| **Consequences** | Plan Sandboxes need TPA URL + client credentials (synced `oidc-cli` into `sdlc-{guid}`). Plan runs longer (clone + `--full` graph, dual analyze after ADR-086). Rebuild `sdlc-opencode`; refresh `adapt-plan` Pipeline + re-seed Acme PaC. Extends ADR-070 / ADR-079 / ADR-082. |
+| **Relates** | [ADR-070](#adr-070--build-pull-request-failure-adapt-plan-junction), [ADR-079](#adr-079--remiq-shaped-adapt-plan--rgctl-knowledge-graph), [ADR-082](#adr-082--one-mr-adapt-plan-approve-on-issue), [ADR-086](#adr-086--adapt-plan-deep-look-on-main--mr-already-fixed-report) |
 
 ## ADR-084 — Renovate regex versioning ignores `.0` padding before `.rhlw`
 
@@ -912,7 +948,7 @@ Copy and fill for each new decision:
 | **Title** | Tenant OSV from `publish-remediation.sh` must carry real severity and demo sink symbols |
 | **Context** | Adapt-plan deep-look ([ADR-083](#adr-083--remiq-deep-look-on-adapt-plan-tpa-osv--rgctl)) fetches the Lightwell advisory from TPA and runs `rgctl vuln triage` / taint. The heredoc OSV used a hardcoded `C:H/I:H/A:H` CVSS, a single marketing reference, and no `affected_methods` — so triage left `symbol_coverage` unspecified and taint had no sink. Public Lightwell / GHSA for CVE-2022-45688 also omit JVM methods; mirroring them alone cannot unblock reachability. |
 | **Decision** | (1) `build-osv-advisory.py` (sibling of `publish-remediation.sh`, embedded for `curl\|bash`) fetches CVE+GHSA from `api.osv.dev` and copies severity, aliases, references, and details into the RHLW document while keeping Lightwell `id`, `credits`, `database_specific.lightwell`, and `fixed: *.rhlw-*`. (2) Curated sink catalog for demo GAVs — today `org.json:json` → `JSONML.toJSONArray` / `toJSONObject` / `XML.toJSONObject` under `affected[].ecosystem_specific` (matches `SwiftMessageParser`). (3) On re-publish, POST then PUT the same `RHLW-*` id so existing tenants can refresh. |
-| **Consequences** | Re-run `GUID=… ./publish-remediation.sh org.json:json:20220320 rhlw-00003 "…"` after upgrading the script so TPA holds sinks; then re-run adapt-plan. Generic publishes (jackson, commons-text) get correct CVSS/refs but still no sinks until catalog entries are added. Extends ADR-073 / ADR-083. |
+| **Consequences** | Re-run publish with suffix `0.0.rhlw-00003` + explicit `CVE-2022-45688` so TPA holds sinks; then re-run adapt-plan. Generic publishes (jackson, commons-text) get correct CVSS/refs but still no sinks until catalog entries are added. **Reachability:** plan deep-look baselines **main** ([ADR-086](#adr-086--adapt-plan-deep-look-on-main--mr-already-fixed-report)); MR-head stock analyze is expected to early-exit `not_affected` and feeds the already-fixed report. Reachability rewrite / sink-first taint remain available on the main pass. Extends ADR-073 / ADR-083. |
 | **Relates** | [ADR-073](#adr-073--wire-transfer-orgjson-adapt-plan-junction-fixture), [ADR-083](#adr-083--remiq-deep-look-on-adapt-plan-tpa-osv--rgctl) |
 
 ---
@@ -961,6 +997,8 @@ Copy and fill for each new decision:
 | GitLab remIQ agent user for adapt-plan | ADR-081 |
 | One-MR adapt-plan (approve on issue) | ADR-082 |
 | remIQ deep-look (TPA OSV + rgctl) | ADR-083 |
+| adapt-plan deep-look on main + MR already-fixed | ADR-086 |
+| org.json junction hard-stop jar (no restamp) | ADR-087 |
 | publish-remediation OSV enrichment + sinks | ADR-085 |
 | No Lightwell credentials / inject later | ADR-001 |
 | Dashboard off by default | ADR-002 |

@@ -40,10 +40,12 @@ GUID=<guid> ./publish-remediation.sh \
 ```
 
 Use suffix `0.0.rhlw-00003` (not `rhlw-00003`) so the GAV is
-`20220320.0.0.rhlw-00003`. Prefer the real hard-stop jar from the public
-demo repo when available — a restamped upstream jar stays green on
-`SwiftMessageParserIT`. Pass `CVE-2022-45688` explicitly: TPA `q=json`
-matches jackson CVEs.
+`20220320.0.0.rhlw-00003`. That GAV **must** use the nesting hard-stop
+binary ([ADR-087](../ADR.md#adr-087--orgjson-junction-gav-must-be-the-hard-stop-jar)):
+the script loads `fixtures/org.json-json-20220320.0.0.rhlw-00003.jar`
+(or `REMEDIATED_JAR` / `~/.m2`) and refuses to restamp upstream — a
+restamp leaves `SwiftMessageParserIT` green. Pass `CVE-2022-45688`
+explicitly: TPA `q=json` matches jackson CVEs.
 
 OSV advisories are enriched from `api.osv.dev` (real CVSS, GHSA aliases,
 references) and, for `org.json:json`, include curated

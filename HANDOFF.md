@@ -8,6 +8,13 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
+Last updated: 2026-12-04 (apply idle: .rgctl dirt skips nudge — ADR-088)
+Last updated: 2026-12-04 (clean cycle: fixture hard-stop → !25 red → #11 plan)
+Last updated: 2026-12-04 (adapt-plan: ship dual-scan image; issue-create refreshes body)
+Last updated: 2026-12-04 (ADR-087: fixture hard-stop jar; !24 PaC red + adapt-plan)
+Last updated: 2026-12-04 (green PaC: publish restamps upstream org.json — not hard-stop jar)
+Last updated: 2026-12-04 (ADR-086 adapt-plan: deep-look on main + MR already-fixed report)
+Last updated: 2026-12-04 (adapt-plan: OSV fixed→last_affected so taint runs)
 Last updated: 2026-12-04 (ADR-085 publish OSV: GHSA enrich + org.json sinks)
 Last updated: 2026-12-04 (adapt-plan: rgctl discover --full + Always pull)
 Last updated: 2026-12-04 (ADR-084 Renovate versioning allows BASE.0.0.rhlw)
@@ -49,6 +56,39 @@ Last updated: 2026-11-19 (Module 3 procedural restructure; Antora build verified
 | PR failure adapt-plan (plan issue → `/approve-plan` on issue → push onto Renovate MR; Dev Spaces on re-fail) | OpenSpec [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/) · [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction) · [ADR-082](ADR.md#adr-082--one-mr-adapt-plan-approve-on-issue) · [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure) · E2E `qa-automation/test-adapt-plan-flow.sh` · agent/runner in `rhpds/lw-sdlc-opencode` |
 
 ## Recently done
+
+- **Clean junction cycle on 2tj57 (4 Dec).** Wipe MRs/issues + reset
+  wire-transfer; Renovate `versioningTemplate` has `(\.0)*`; publish
+  fixture hard-stop → intake → Renovate [!25](https://gitlab-gitlab.apps.cluster-v8nml.dyn.redhatworkshops.io/acme-2tj57/wire-transfer-svc/-/merge_requests/25)
+  → PaC red (`SwiftMessageParserIT#pathologicalNestingStillParses`) →
+  plan [#11](https://gitlab-gitlab.apps.cluster-v8nml.dyn.redhatworkshops.io/acme-2tj57/wire-transfer-svc/-/issues/11)
+  (Mermaid + Attack boundaries + MR already-fixed). `/approve-plan`
+  started apply but **no commit** landed — see Next up 00ak / ADR-088.
+
+- **org.json junction hard-stop jar (4 Dec, ADR-087).** Root cause of
+  green PaC on !24: `publish-remediation.sh` restamped upstream (same
+  `JSONML.class`). Now vendors
+  `remediation-helper/fixtures/org.json-json-20220320.0.0.rhlw-00003.jar`,
+  refuses restamp for that GAV, verifies nesting marker. Replaced Nexus
+  component on 2tj57; recheck PR failed
+  `pathologicalNestingStillParses` (depth 512) and kicked adapt-plan.
+  → [ADR-087](ADR.md#adr-087--orgjson-junction-gav-must-be-the-hard-stop-jar)
+
+- **adapt-plan deep-look on main + MR already-fixed (4 Dec, ADR-086).**
+  `MODE=plan` now analyzes **main** for the issue body (taint/boundaries/OpenSpec
+  like the #9 probe) and runs a second **stock** analyze on the Renovate MR head
+  for section “What the Renovate MR already fixed” (usually the pom bump).
+  Shared helper `remiq_deep_look.sh`. Rebuild `sdlc-opencode` and re-fire plan.
+  → [ADR-086](ADR.md#adr-086--adapt-plan-deep-look-on-main--mr-already-fixed-report)
+
+- **adapt-plan taint skipped on Lightwell bumps (4 Dec).** Issue #8 on
+  2tj57 had sinks in TPA OSV but `vuln analyze` early-exited
+  `not_affected`/`component_not_present` after `deps_check` because the MR
+  already pins OSV `fixed` (`20220320.0.0.rhlw-00003`). Superseded for the
+  plan body by ADR-086 (main baseline); rewrite + sink-first remain on the
+  main pass. Rebuild `sdlc-opencode` and re-run plan to see JSONML paths.
+  → [ADR-085](ADR.md#adr-085--publish-remediation-osv-enrichment--demo-sinks) /
+  [ADR-086](ADR.md#adr-086--adapt-plan-deep-look-on-main--mr-already-fixed-report)
 
 - **publish OSV enrichment + org.json sinks (4 Dec, ADR-085).**
   `publish-remediation.sh` / `build-osv-advisory.py` pull GHSA severity,
@@ -696,6 +736,19 @@ Orchestrator → MR Verifier, ~90s from trigger to MR.
   → [ADR-017](ADR.md#adr-017--keyless-signing-via-tas--tekton-chains)
 
 ## Next up
+
+00ak. **Apply exits “Succeeded” with no MR commit (2tj57 `adapt-apply-7hllv`).**
+   LLM (qwen3-235b) only explored (read IT/parser, `issue-get`, todos) then
+   `exiting loop` — no edit/commit/push. Runner’s one idle nudge never fired:
+   prep `rgctl discover . --full` leaves `/tmp/work/.rgctl/…`, so
+   `git status --porcelain` looks like progress and the nudge is skipped.
+   Fix in `lw-sdlc-opencode` `adapt-plan-autonomous.sh`: treat progress as
+   commits ahead of MR head (and/or status notes), ignore `.rgctl/` (or
+   gitignore it before the waiter); fail apply when still no push after nudge.
+   → [ADR-088](ADR.md#adr-088--apply-progress-is-mr-commits-not-worktree-dirt)
+
+00aj. **~~Rebuild `sdlc-opencode` + re-fire adapt-plan (ADR-086)~~ done.**
+   Image shipped dual-scan; #11 on !25 matches main probe + MR already-fixed.
 
 00ai. **Deploy fires before Merged (deferred 10 Nov, `f6rc7`).** Not a
    Merged bug — Deploy is decoupled (bridge POSTs on any Argo
