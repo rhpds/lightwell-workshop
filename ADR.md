@@ -886,12 +886,12 @@ Copy and fill for each new decision:
 
 | Field | Value |
 |---|---|
-| **Status** | Accepted (fix pending in `lw-sdlc-opencode`) |
+| **Status** | Accepted (SCM patched; image rebuild to roll out) |
 | **Date** | 2026-12-04 |
 | **Title** | Idle nudge / apply success must key off Renovate MR commits |
 | **Context** | On 2tj57, `/approve-plan` for #11 ran `adapt-apply-7hllv` (MODE=apply, `mr_iid=25` hydrated). The LLM idled after exploratory reads with **no** edit/commit/push. The runner’s single “nudge if no progress” path uses `git status --porcelain`, but prep already ran `rgctl discover . --full`, which writes `.rgctl/` under the clone — porcelain is never empty, so the nudge is skipped and the PipelineRun still **Succeeded**. |
-| **Decision** | (1) “Progress” for apply/tweak = commits on the Renovate MR branch ahead of the pre-apply HEAD (and/or remIQ status notes), **not** any dirty worktree. (2) Ignore `.rgctl/` (gitignore or exclude from the check). (3) If still no MR push after the one nudge, fail the apply run (do not report Succeeded). |
-| **Consequences** | Patch `adapt-plan-autonomous.sh` in `lw-sdlc-opencode`, rebuild `sdlc-opencode`, re-prove `/approve-plan` on !25/#11. Extends ADR-070 / ADR-082. |
+| **Decision** | (1) Record `PRE_APPLY_HEAD` after MR checkout. (2) “Progress” = `git rev-list --count PRE_APPLY_HEAD..HEAD` (not porcelain). (3) Exclude `.rgctl/` via `.git/info/exclude`. (4) Nudge once when ahead=0; if still ahead=0 after idle, **exit 8**. (5) Best-effort `git push` of local ahead commits before success. |
+| **Consequences** | Patched in `lw-sdlc-opencode` `scripts/adapt-plan-autonomous.sh`. Rebuild/push `sdlc-opencode:v2-main` (Always pull on adapt Sandboxes). Re-prove `/approve-plan` on !25/#11. Extends ADR-070 / ADR-082. |
 | **Relates** | [ADR-070](#adr-070--build-pull-request-failure-adapt-plan-junction), [ADR-082](#adr-082--one-mr-adapt-plan-approve-on-issue) |
 
 ## ADR-087 — org.json junction GAV must be the hard-stop jar

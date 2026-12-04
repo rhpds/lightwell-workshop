@@ -8,6 +8,7 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
+Last updated: 2026-12-04 (ADR-088 applied in adapt-plan-autonomous.sh; rebuild image)
 Last updated: 2026-12-04 (apply idle: .rgctl dirt skips nudge — ADR-088)
 Last updated: 2026-12-04 (clean cycle: fixture hard-stop → !25 red → #11 plan)
 Last updated: 2026-12-04 (adapt-plan: ship dual-scan image; issue-create refreshes body)
@@ -737,14 +738,12 @@ Orchestrator → MR Verifier, ~90s from trigger to MR.
 
 ## Next up
 
-00ak. **Apply exits “Succeeded” with no MR commit (2tj57 `adapt-apply-7hllv`).**
-   LLM (qwen3-235b) only explored (read IT/parser, `issue-get`, todos) then
-   `exiting loop` — no edit/commit/push. Runner’s one idle nudge never fired:
-   prep `rgctl discover . --full` leaves `/tmp/work/.rgctl/…`, so
-   `git status --porcelain` looks like progress and the nudge is skipped.
-   Fix in `lw-sdlc-opencode` `adapt-plan-autonomous.sh`: treat progress as
-   commits ahead of MR head (and/or status notes), ignore `.rgctl/` (or
-   gitignore it before the waiter); fail apply when still no push after nudge.
+00ak. **~~Apply exits “Succeeded” with no MR commit~~ fix landed in SCM;
+   rebuild/push `sdlc-opencode:v2-main` then re-`/approve-plan` on #11.**
+   Root cause: porcelain “progress” from prep `.rgctl/` skipped the idle
+   nudge; LLM also exited after explore-only. `adapt-plan-autonomous.sh`
+   now keys progress on `PRE_APPLY_HEAD..HEAD`, excludes `.rgctl/`, nudges
+   when ahead=0, **exit 8** if still no commit (ADR-088).
    → [ADR-088](ADR.md#adr-088--apply-progress-is-mr-commits-not-worktree-dirt)
 
 00aj. **~~Rebuild `sdlc-opencode` + re-fire adapt-plan (ADR-086)~~ done.**
