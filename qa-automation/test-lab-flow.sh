@@ -299,7 +299,7 @@ spec:
             "depNameTemplate": "{{{groupId}}}:{{{artifactId}}}",
             "datasourceTemplate": "maven",
             "registryUrlTemplate": "https://${NEXUS_HOST}/repository/maven-public",
-            "versioningTemplate": "regex:^(?<compatibility>.*?)([.-]rhlw-(?<major>\\d+)(\\.n(?<minor>\\d+))?)?\$"
+            "versioningTemplate": "regex:^(?<compatibility>.*?)(\\.0)*([.-]rhlw-(?<major>\\d+)(\\.n(?<minor>\\d+))?)?\$"
           }
         ],
         "packageRules": [

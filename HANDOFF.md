@@ -8,6 +8,8 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
+Last updated: 2026-12-04 (adapt-plan: rgctl discover --full + Always pull)
+Last updated: 2026-12-04 (ADR-084 Renovate versioning allows BASE.0.0.rhlw)
 Last updated: 2026-12-04 (ADR-083 remIQ deep-look: TPA OSV + rgctl on plan)
 Last updated: 2026-12-04 (ADR-082 one-MR adapt-plan; approve on issue)
 Last updated: 2026-12-04 (remIQ agent GitLab avatar)
@@ -46,6 +48,22 @@ Last updated: 2026-11-19 (Module 3 procedural restructure; Antora build verified
 | PR failure adapt-plan (plan issue → `/approve-plan` on issue → push onto Renovate MR; Dev Spaces on re-fail) | OpenSpec [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/) · [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction) · [ADR-082](ADR.md#adr-082--one-mr-adapt-plan-approve-on-issue) · [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure) · E2E `qa-automation/test-adapt-plan-flow.sh` · agent/runner in `rhpds/lw-sdlc-opencode` |
 
 ## Recently done
+
+- **adapt-plan `rgctl discover --full` (4 Dec, ADR-083).** Plan/apply run
+  `rgctl discover . --full` (CFG/Universe/taint/semantic). Sandbox
+  `imagePullPolicy: Always` — issue #6 on 2tj57 was bundle-only because a
+  node still had a pre-deep-look `:v2-main` image. Rebuild image + refresh
+  Pipeline, then re-run plan for !22.
+  → [ADR-083](ADR.md#adr-083--remiq-deep-look-on-adapt-plan-tpa-osv--rgctl)
+
+- **Renovate `.0` padding versioning (4 Dec, ADR-084).** Intake
+  `versioningTemplate` now has `(\.0)*` so `20220320` →
+  `20220320.0.0.rhlw-00003` is a real bump (without it Renovate treated them
+  as different compatibility lines and opened nothing; the bad
+  `20220320.rhlw-00003` restamp did open and stayed green). Rebuild
+  `lightwell-remediated` maven-metadata after Nexus deletes. Patch or
+  re-intake live RenovateJobs.
+  → [ADR-084](ADR.md#adr-084--renovate-regex-versioning-ignores-0-padding-before-rhlw)
 
 - **remIQ deep-look on plan (4 Dec, ADR-083).** `MODE=plan` clones the
   Renovate MR, fetches OSV from TPA when possible, runs rgctl

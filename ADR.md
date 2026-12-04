@@ -889,9 +889,20 @@ Copy and fill for each new decision:
 | **Date** | 2026-12-04 |
 | **Title** | Plan mode classifies the vulnerability before proposing adapts |
 | **Context** | A red PaC run after a Renovate bump is not enough narrative for the lab: students need to see that remIQ took a deep look (advisory, reachability, blast, communities) before asking for `/approve-plan`. remIQ’s `remediation-orchestrate` does that with OSV + skills; Lightwell must keep **pom.xml** Renovate-owned. |
-| **Decision** | (1) Failure bundles carry `dependency` + optional `cve_id` from the MR. (2) `MODE=plan` clones the Renovate MR head, fetches an OSV document from tenant TPA when possible (`tpa_fetch_osv.py` + `oidc-cli`), runs `rgctl discover` / triage / deps check / `vuln analyze --with-cfg --with-taint` / blast-radius, and lists TPA SBOM **affected communities**. (3) The GitLab issue uses the remIQ section layout (Verdict, call sites, taint paths, wave plan, communities, exact test failures, OpenSpec tasks) — tasks never bump the pom. (4) Apply still pushes onto the same MR ([ADR-082](#adr-082--one-mr-adapt-plan-approve-on-issue)). Missing TPA/OSV is best-effort: issue still opens from CI failures. |
-| **Consequences** | Plan Sandboxes need TPA URL + client credentials (synced `oidc-cli` into `sdlc-{guid}`). Plan runs longer (clone + graph). Rebuild `sdlc-opencode`; refresh `adapt-plan` Pipeline + re-seed Acme PaC. Extends ADR-070 / ADR-079 / ADR-082. |
+| **Decision** | (1) Failure bundles carry `dependency` + optional `cve_id` from the MR. (2) `MODE=plan` clones the Renovate MR head, fetches an OSV document from tenant TPA when possible (`tpa_fetch_osv.py` + `oidc-cli`), runs `rgctl discover . --full` / triage / deps check / `vuln analyze --with-cfg --with-taint` / blast-radius, and lists TPA SBOM **affected communities**. (3) The GitLab issue uses the remIQ section layout (Verdict, call sites, taint paths, wave plan, communities, exact test failures, OpenSpec tasks) — tasks never bump the pom. (4) Apply still pushes onto the same MR ([ADR-082](#adr-082--one-mr-adapt-plan-approve-on-issue)). Missing TPA/OSV is best-effort: issue still opens from CI failures. (5) Adapt Sandbox `imagePullPolicy: Always` so deep-look is not served from a stale `:v2-main` node cache. |
+| **Consequences** | Plan Sandboxes need TPA URL + client credentials (synced `oidc-cli` into `sdlc-{guid}`). Plan runs longer (clone + `--full` graph). Rebuild `sdlc-opencode`; refresh `adapt-plan` Pipeline + re-seed Acme PaC. Extends ADR-070 / ADR-079 / ADR-082. |
 | **Relates** | [ADR-070](#adr-070--build-pull-request-failure-adapt-plan-junction), [ADR-079](#adr-079--remiq-shaped-adapt-plan--rgctl-knowledge-graph), [ADR-082](#adr-082--one-mr-adapt-plan-approve-on-issue) |
+
+## ADR-084 — Renovate regex versioning ignores `.0` padding before `.rhlw`
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-04 |
+| **Title** | Intake RenovateJob versioning must treat `BASE` and `BASE.0.0.rhlw-N` as one compatibility line |
+| **Context** | Renovate regex versioning refuses to compare versions with different `compatibility` captures. Intake used `^(?<compatibility>.*?)([.-]rhlw-…)`, so `20220320` and the ADR-073 fixture `20220320.0.0.rhlw-00003` were different lines and Renovate opened **no** MR. The mistaken restamp `20220320.rhlw-00003` shared compatibility and did open (green PaC). |
+| **Decision** | Intake `versioningTemplate` is `regex:^(?<compatibility>.*?)(\.0)*([.-]rhlw-(?<major>\d+)(\.n(?<minor>\d+))?)?$` so zero-padding between the upstream base and `.rhlw-` does not change compatibility. Keep seeding the hard-stop jar as `20220320.0.0.rhlw-00003`. |
+| **Consequences** | Existing RenovateJobs need the inline config refreshed (re-intake or patch). Without `lightwell-remediated` `maven-metadata.xml`, Maven lookups still miss the version — rebuild metadata after deletes. |
+| **Relates** | [ADR-073](#adr-073--wire-transfer-orgjson-adapt-plan-junction-fixture) |
 
 ---
 
@@ -927,6 +938,7 @@ Copy and fill for each new decision:
 | build-pull-request failure → adapt-plan (comment gate) | ADR-070 |
 | Remove AO/AAP from project | ADR-071 |
 | Dev Spaces on adapt re-failure | ADR-072 |
+| Renovate `.0` padding vs `.rhlw` compatibility | ADR-084 |
 | wire-transfer org.json junction fixture | ADR-073 |
 | Acme app seeds from `v2-main` | ADR-074 |
 | OpenCode image from `lw-sdlc-opencode` `v2-main` | ADR-075 |

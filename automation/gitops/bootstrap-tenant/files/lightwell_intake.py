@@ -237,7 +237,9 @@ def renovate_job(
                 "depNameTemplate": "{{{groupId}}}:{{{artifactId}}}",
                 "datasourceTemplate": "maven",
                 "registryUrlTemplate": f"https://{nexus_host}/repository/maven-public",
-                "versioningTemplate": "regex:^(?<compatibility>.*?)([.-]rhlw-(?<major>\\d+)(\\.n(?<minor>\\d+))?)?$",
+                # (\.0)* so 20220320 and 20220320.0.0.rhlw-N share compatibility
+                # (Renovate will not bump across different compatibility values).
+                "versioningTemplate": "regex:^(?<compatibility>.*?)(\\.0)*([.-]rhlw-(?<major>\\d+)(\\.n(?<minor>\\d+))?)?$",
             }
         ],
         "packageRules": [{"matchPackageNames": ["com.acme.*:*"], "enabled": False}],
