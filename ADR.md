@@ -890,8 +890,8 @@ Copy and fill for each new decision:
 | **Date** | 2026-12-04 |
 | **Title** | Attach OpenVEX on the plan issue (not only prose verdict) |
 | **Context** | remIQ / rgctl already produce exploitability (+ optional `openvex` object). The plan issue held that as tables only. Operators want a portable attestation next to `/approve-plan` so scanners and later audits can reuse the same claim. |
-| **Decision** | (1) `remiq_plan_issue_body.py` normalizes/synthesizes an OpenVEX 0.2 document from main-baseline analyze (product PURL = main GAV) and writes `openvex.json`. (2) Issue body gains an **OpenVEX** section (summary table + embedded JSON). (3) `gitlab_api.py issue-create --attach` uploads the file via GitLab project uploads and links it under Attachments. (4) Attach to the **plan issue** (decision gate); MR attach deferred. |
-| **Consequences** | Rebuild `sdlc-opencode`. Issue bodies grow; upload needs remIQ PAT with upload scope (same as notes). |
+| **Decision** | (1) `remiq_plan_issue_body.py` normalizes/synthesizes an OpenVEX 0.2 document from main-baseline analyze (product PURL = main GAV) and writes `openvex.json`. (2) Issue body gains an **OpenVEX** section (summary table + embedded JSON). (3) On **main**, run `rgctl vuln threat-model` → `threat-model.json`; upload and put a **Threat model** row at the bottom of the Verdict table linking that file; also `--attach` it. (4) `gitlab_api.py issue-create --attach` / `project-upload` for both files. (5) Attach to the **plan issue** (decision gate); MR attach deferred. |
+| **Consequences** | Rebuild `sdlc-opencode`. Issue bodies grow; upload needs remIQ PAT with upload scope (same as notes). Threat-model without OSV still useful for DFD/STRIDE; hydrate `.rgctl/osv/` when CVE reachability is needed. |
 | **Relates** | [ADR-083](#adr-083--remiq-deep-look-on-adapt-plan-tpa-osv--rgctl), [ADR-086](#adr-086--adapt-plan-deep-look-on-main--mr-already-fixed-report) |
 
 ## ADR-088 — apply progress is MR commits, not worktree dirt
