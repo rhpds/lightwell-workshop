@@ -8,7 +8,7 @@ same change.
 - **HANDOFF.md** — short operational list (what’s done / next / gotchas).
 - **ADR.md** — why we chose it (context, decision, consequences).
 
-Last synced with HANDOFF: 2026-12-04 (ADR-088 apply progress = MR commits)
+Last synced with HANDOFF: 2026-12-04 (ADR-089 plan issue OpenVEX)
 
 ---
 
@@ -881,6 +881,18 @@ Copy and fill for each new decision:
 | **Decision** | Install `openjdk17-jdk` + `maven` in `lw-sdlc-opencode/container/Dockerfile` (`JAVA_HOME=/usr/lib/jvm/default-jvm`, local repo under `/tmp/.m2`). Ephemeral adapt-plan Sandboxes get `MAVEN_MIRROR_URL=http://nexus.lightwell-nexus-{guid}.svc:8081/repository/maven-public` and 3Gi limit so apply can resolve `.rhlw` artifacts the same way PaC does. |
 | **Consequences** | Image grows (~200MB+). Apply Sandboxes need cluster DNS to tenant Nexus. Extends ADR-079 / ADR-013. |
 | **Status** | Done |
+
+## ADR-089 — adapt-plan issue carries OpenVEX
+
+| Field | Value |
+|---|---|
+| **Status** | Accepted |
+| **Date** | 2026-12-04 |
+| **Title** | Attach OpenVEX on the plan issue (not only prose verdict) |
+| **Context** | remIQ / rgctl already produce exploitability (+ optional `openvex` object). The plan issue held that as tables only. Operators want a portable attestation next to `/approve-plan` so scanners and later audits can reuse the same claim. |
+| **Decision** | (1) `remiq_plan_issue_body.py` normalizes/synthesizes an OpenVEX 0.2 document from main-baseline analyze (product PURL = main GAV) and writes `openvex.json`. (2) Issue body gains an **OpenVEX** section (summary table + embedded JSON). (3) `gitlab_api.py issue-create --attach` uploads the file via GitLab project uploads and links it under Attachments. (4) Attach to the **plan issue** (decision gate); MR attach deferred. |
+| **Consequences** | Rebuild `sdlc-opencode`. Issue bodies grow; upload needs remIQ PAT with upload scope (same as notes). |
+| **Relates** | [ADR-083](#adr-083--remiq-deep-look-on-adapt-plan-tpa-osv--rgctl), [ADR-086](#adr-086--adapt-plan-deep-look-on-main--mr-already-fixed-report) |
 
 ## ADR-088 — apply progress is MR commits, not worktree dirt
 

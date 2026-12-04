@@ -8,6 +8,7 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
+Last updated: 2026-12-04 (adapt-plan issue attaches OpenVEX from rgctl)
 Last updated: 2026-12-04 (apply pushed to orphan mr-N; fix source_branch push)
 Last updated: 2026-12-04 (ADR-088 applied in adapt-plan-autonomous.sh; rebuild image)
 Last updated: 2026-12-04 (apply idle: .rgctl dirt skips nudge — ADR-088)
@@ -58,6 +59,13 @@ Last updated: 2026-11-19 (Module 3 procedural restructure; Antora build verified
 | PR failure adapt-plan (plan issue → `/approve-plan` on issue → push onto Renovate MR; Dev Spaces on re-fail) | OpenSpec [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/) · [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction) · [ADR-082](ADR.md#adr-082--one-mr-adapt-plan-approve-on-issue) · [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure) · E2E `qa-automation/test-adapt-plan-flow.sh` · agent/runner in `rhpds/lw-sdlc-opencode` |
 
 ## Recently done
+
+- **Plan issue OpenVEX (4 Dec, ADR-089).** `remiq_plan_issue_body.py`
+  builds OpenVEX 0.2 from rgctl `analyze.openvex` (or synthesizes from
+  exploitability + main GAV), embeds an **OpenVEX** section, and
+  `issue-create --attach openvex.json` uploads the file onto the plan
+  issue. Rebuild `sdlc-opencode`.
+  → [ADR-089](ADR.md#adr-089--adapt-plan-issue-carries-openvex)
 
 - **Clean junction cycle on 2tj57 (4 Dec).** Wipe MRs/issues + reset
   wire-transfer; Renovate `versioningTemplate` has `(\.0)*`; publish
