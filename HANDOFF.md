@@ -8,6 +8,7 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
+Last updated: 2026-12-04 (Module 3 adapt-plan Showroom steps → push main for seats)
 Last updated: 2026-12-04 (Showroom `adapt-plan` publish + hard-stop attachment)
 Last updated: 2026-12-04 (plan issue: threat-model.json under Verdict + attach)
 Last updated: 2026-12-04 (adapt-28 plan issue #14 after ADR-089 ash/cp fixes)

@@ -12,7 +12,7 @@ This module walks through that event on your OpenShift cluster. Publishing a `.r
 You will remediate two applications:
 
 * `benefits-mgmt-app` — internal HR application, risk class `LOW`, approval `auto_approve`. The policy is recorded on the merge request. It does not merge the request.
-* `wire-transfer-svc` — payment-critical and PCI-scoped, risk class `HIGH`, approval `needs_approval`. The merge request says a person should review it. You merge this one too.
+* `wire-transfer-svc` — payment-critical and PCI-scoped, risk class `HIGH`, approval `needs_approval`. You merge a green `h2` bump, then run the org.json **adapt-plan** path when validation fails on purpose.
 
 `report-generator-app` stays on the Module 2 path. Its policy owner is `renovate`, so intake names it in a comment and does not create a job for it.
 
@@ -342,9 +342,16 @@ image::m3-hr-merge-app.png["The wire-transfer application running after the merg
 
 == When Validation Fails (adapt-plan)
 
-The high-risk `h2` bump stayed green. Publish the org.json nesting hard-stop instead and the same `wire-transfer-svc` path opens a remIQ plan before you can merge.
+The high-risk `h2` bump stayed green because the tests still passed. This step publishes a *real* Lightwell hard-stop for `org.json` so `wire-transfer-svc` fails validation on purpose. remIQ then opens a plan issue; you approve on that issue (or fix in Dev Spaces) and the fix lands on the **same** Renovate merge request.
 
-. Run (same login as Module 2; the script pulls the hard-stop jar from Showroom attachments):
+Confirm you are still logged in as `{user}` (Module 2). If `oc whoami` is not `{user}`, run:
+
+[source,bash,role=execute,subs=attributes+]
+----
+oc login -u {user} -p {password} https://kubernetes.default.svc:443 --insecure-skip-tls-verify
+----
+
+. Publish the adapt-plan junction. The script expands `adapt-plan` to `org.json:json:20220320` / `0.0.rhlw-00003` / `CVE-2022-45688` and downloads the hard-stop jar from this Showroom (it will **not** restamp upstream):
 +
 [source,bash,role=execute,subs=attributes+]
 ----
@@ -352,16 +359,22 @@ curl -sSL https://showroom-{user}-showroom.{openshift_cluster_ingress_domain}/mo
   | bash -s -- adapt-plan
 ----
 
-. Confirm the coordinate `org.json:json:20220320.0.0.rhlw-00003` and wait for intake → Renovate MR → `build-pull-request` **Failed** (nesting IT).
+. The terminal should end with `=== Remediation published ===` and the coordinate `org.json:json:20220320.0.0.rhlw-00003`.
 
-. On the Renovate MR, open the remIQ plan issue from the validation comment. Review Verdict, OpenVEX, and Tasks.
+. In OpenShift → *Pipelines* → project `build-{guid}`, wait for `lightwell-intake` to succeed, then for Renovate to open an MR in `acme-{guid}/wire-transfer-svc` (pom bump only).
+
+. Open that merge request. `build-pull-request` should **Fail** — look for `SwiftMessageParserIT` / nesting depth in the validation table. Do **not** merge.
+
+. In the remIQ comment on the MR, open the plan issue (`fix(lightwell): adapt for failing checks`). Review Verdict, OpenVEX, threat model, and Tasks.
 
 . Choose one path:
 +
-* On the **issue** (not the MR), comment `/approve-plan` — remIQ pushes adapt commits onto that same MR.
-* Or open the Dev Spaces link on the MR comment, fix `src/main` / `src/test` (not `pom.xml`), and push.
+* **Option A (demo path):** on the **issue** (not the MR), comment `/approve-plan`. Wait for adapt commits on the same Renovate MR and a new pipeline.
+* **Option B:** open the Dev Spaces link from the MR comment, checkout the MR branch, fix `src/main` / `src/test` only (do **not** edit `pom.xml`), and push.
 
-. When PaC is green, merge the **one** Renovate MR (dependency bump + adaptations). Watch `build-push-to-main` and Argo as before.
+. When `build-pull-request` is green, merge that **one** Renovate MR. Watch `build-push-to-main` and Argo CD as in the high-risk section above.
+
+NOTE: Publishing the same coordinate again does not re-fire Nexus. If you need a second run on this seat, ask an operator to reset the demo repos (or start from a fresh tenant).
 
 == Verify the Fix in TPA
 
