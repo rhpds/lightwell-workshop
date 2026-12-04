@@ -8,6 +8,7 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
+Last updated: 2026-12-04 (apply pushed to orphan mr-N; fix source_branch push)
 Last updated: 2026-12-04 (ADR-088 applied in adapt-plan-autonomous.sh; rebuild image)
 Last updated: 2026-12-04 (apply idle: .rgctl dirt skips nudge — ADR-088)
 Last updated: 2026-12-04 (clean cycle: fixture hard-stop → !25 red → #11 plan)
@@ -738,9 +739,13 @@ Orchestrator → MR Verifier, ~90s from trigger to MR.
 
 ## Next up
 
-00ak. **~~Apply exits “Succeeded” with no MR commit~~ fixed + image rolled.**
-   `lw-sdlc-opencode` `61a002f` + binary build `sdlc-opencode-28` →
-   `:v2-main`. Re-`/approve-plan` on #11 to prove nudge/fail-or-commit.
+00ak. **Apply push must target Renovate `source_branch` (not `mr-${IID}`).**
+   On !26/#12 the agent committed + `git push origin HEAD` while checked out
+   as synthetic `mr-26`, so GitLab grew orphan `mr-26` and the Renovate MR
+   stayed on the pom-only tip — status note lied. Manually FF’d adapt commit
+   onto `renovate/org.json-json-3.x`. Runner now checks out/pushes
+   `source_branch` from `mr-get` and verifies remote SHA (`7bcf2fe` /
+   `sdlc-opencode-29`).
    → [ADR-088](ADR.md#adr-088--apply-progress-is-mr-commits-not-worktree-dirt)
 
 00aj. **~~Rebuild `sdlc-opencode` + re-fire adapt-plan (ADR-086)~~ done.**

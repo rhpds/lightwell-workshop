@@ -890,8 +890,8 @@ Copy and fill for each new decision:
 | **Date** | 2026-12-04 |
 | **Title** | Idle nudge / apply success must key off Renovate MR commits |
 | **Context** | On 2tj57, `/approve-plan` for #11 ran `adapt-apply-7hllv` (MODE=apply, `mr_iid=25` hydrated). The LLM idled after exploratory reads with **no** edit/commit/push. The runner’s single “nudge if no progress” path uses `git status --porcelain`, but prep already ran `rgctl discover . --full`, which writes `.rgctl/` under the clone — porcelain is never empty, so the nudge is skipped and the PipelineRun still **Succeeded**. |
-| **Decision** | (1) Record `PRE_APPLY_HEAD` after MR checkout. (2) “Progress” = `git rev-list --count PRE_APPLY_HEAD..HEAD` (not porcelain). (3) Exclude `.rgctl/` via `.git/info/exclude`. (4) Nudge once when ahead=0; if still ahead=0 after idle, **exit 8**. (5) Best-effort `git push` of local ahead commits before success. |
-| **Consequences** | Patched in `lw-sdlc-opencode` `scripts/adapt-plan-autonomous.sh`. Rebuild/push `sdlc-opencode:v2-main` (Always pull on adapt Sandboxes). Re-prove `/approve-plan` on !25/#11. Extends ADR-070 / ADR-082. |
+| **Decision** | (1) Record `PRE_APPLY_HEAD` after MR checkout. (2) “Progress” = `git rev-list --count PRE_APPLY_HEAD..HEAD` (not porcelain). (3) Exclude `.rgctl/` via `.git/info/exclude`. (4) Nudge once when ahead=0; if still ahead=0 after idle, **exit 8**. (5) Resolve GitLab MR `source_branch` via `mr-get`, **checkout that name** (never synthetic `mr-${IID}`), and `git push origin HEAD:<source_branch>`; refuse/fail if the push target looks like `mr-*` or remote SHA ≠ local HEAD. |
+| **Consequences** | Without (5), local commits + `git push origin HEAD` published orphan `mr-N` while Renovate MR stayed unchanged (seen on 2tj57 !26). Image `sdlc-opencode-29`. Extends ADR-070 / ADR-082. |
 | **Relates** | [ADR-070](#adr-070--build-pull-request-failure-adapt-plan-junction), [ADR-082](#adr-082--one-mr-adapt-plan-approve-on-issue) |
 
 ## ADR-087 — org.json junction GAV must be the hard-stop jar
