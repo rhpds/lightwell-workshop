@@ -11,5 +11,6 @@
 ** xref:module-03-ai-remediation.adoc#_foundations[Foundations]
 ** xref:module-03-ai-remediation.adoc#_remediating_a_low_risk_application[Remediating a Low-Risk Application]
 ** xref:module-03-ai-remediation.adoc#_remediating_a_high_risk_application[Remediating a High-Risk Application]
+** xref:module-03-ai-remediation.adoc#_when_validation_fails_adapt_plan[When Validation Fails (adapt-plan)]
 ** xref:module-03-ai-remediation.adoc#_summary[Summary]
 * xref:conclusion.adoc[Module 4: Wrap-Up]
