@@ -8,6 +8,7 @@ Signals:
   - PaC push PipelineRun terminal → SNOW build comment; close matched plan issues
   - Argo acme-apps Healthy → SNOW deploy comment + parent Resolved
   - GitLab merged MRs (poll) → SNOW merged comment; close plan issues
+  - GitLab opened Lightwell/Renovate MRs → delete intake RenovateJob (ADR-092)
 
 Reads intake snow-map ConfigMap lightwell-snow-map in build-{guid}.
 Optional EDA POSTs remain behind POST_EDA_EVENTS=true (default false).
@@ -61,6 +62,11 @@ DEPLOY_GITLAB_PATH = os.environ.get(
 )
 SNOW_MAP_NAME = os.environ.get("SNOW_MAP_NAME", "lightwell-snow-map")
 BRIEF_CM_NAME = os.environ.get("BRIEF_CM_NAME", "lightwell-backport-briefs")
+RENOVATE_NS = os.environ.get("RENOVATE_NAMESPACE", f"user-{GUID}-renovate")
+RENOVATE_API = (
+    "/apis/renovate-operator.mogenius.com/v1alpha1"
+    f"/namespaces/{RENOVATE_NS}/renovatejobs"
+)
 
 _PROMOTE_RE = re.compile(r"promote\s+([a-z0-9][a-z0-9-]*)\s+to\s+", re.I)
 _MARKER_RE = re.compile(
@@ -76,6 +82,7 @@ ANN_MR_MERGED = "lightwell.io/snow-merged-signaled"
 
 _deploy_signaled: set[str] = set()
 _merged_seen: set[str] = set()
+_opened_mr_seen: set[str] = set()
 _gitlab_token_cache: str | None = None
 
 SA_TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token"
@@ -507,9 +514,108 @@ def scan_merged_mrs() -> None:
                         parent,
                         f"Child {child}: MR !{iid} merged for `{path}`.",
                     )
+            if is_lightwell_renovate_mr(mr):
+                delete_renovate_job(renovate_job_name_for_path(path))
             closed = close_plan_issues_for_project(path, int(iid))
             if closed:
                 print(f"closed {closed} plan issue(s) for {path}!{iid}")
+
+
+def app_slug(app: str) -> str:
+    return re.sub(r"[^a-z0-9-]", "-", app.lower()).strip("-")[:40]
+
+
+def renovate_job_name_for_path(gitlab_path: str) -> str:
+    app = gitlab_path.rsplit("/", 1)[-1] if gitlab_path else ""
+    return f"lw-{app_slug(app)}"
+
+
+def is_lightwell_renovate_mr(mr: dict[str, Any]) -> bool:
+    """Intake RenovateJobs open branches under renovate/ with [Lightwell] titles."""
+    branch = str(mr.get("source_branch") or "")
+    title = str(mr.get("title") or "")
+    if branch.startswith("renovate/"):
+        return True
+    if title.startswith("[Lightwell]"):
+        return True
+    author = str(((mr.get("author") or {}).get("username") or "")).lower()
+    return "renovate" in author
+
+
+def delete_renovate_job(name: str) -> bool:
+    """Delete intake RenovateJob. True if deleted or already gone."""
+    if not RENOVATE_NS or not name:
+        return False
+    code, body = k8s_request("DELETE", f"{RENOVATE_API}/{name}")
+    if code in (200, 202):
+        print(f"deleted RenovateJob {RENOVATE_NS}/{name}")
+        return True
+    if code == 404:
+        print(f"RenovateJob {RENOVATE_NS}/{name} already gone")
+        return True
+    print(f"WARN: delete RenovateJob {RENOVATE_NS}/{name}: HTTP {code} {body}")
+    return False
+
+
+def _list_lightwell_mrs(path: str, state: str, per_page: int = 20) -> list[dict]:
+    token = gitlab_token()
+    if not GITLAB_URL or not token:
+        return []
+    proj = urllib.parse.quote(path, safe="")
+    url = (
+        f"{GITLAB_URL}/api/v4/projects/{proj}/merge_requests"
+        f"?state={state}&per_page={per_page}&order_by=updated_at&sort=desc"
+    )
+    code, mrs = http_json("GET", url, headers={"PRIVATE-TOKEN": token})
+    if code != 200 or not isinstance(mrs, list):
+        return []
+    return [mr for mr in mrs if is_lightwell_renovate_mr(mr)]
+
+
+def scan_open_mrs_kill_renovate() -> None:
+    """Once Renovate opened a Lightwell MR, stop the scheduled RenovateJob (ADR-092).
+
+    Also clears leftover jobs when a Lightwell MR already merged (catch-up after
+    bridge downtime / pre-ADR-092 tenants).
+    """
+    token = gitlab_token()
+    if not GITLAB_URL or not token or not RENOVATE_NS:
+        return
+    for path in APP_PATHS:
+        job = renovate_job_name_for_path(path)
+        opened = _list_lightwell_mrs(path, "opened")
+        for mr in opened:
+            iid = mr.get("iid")
+            key = f"{path}!{iid}"
+            if key in _opened_mr_seen:
+                continue
+            _opened_mr_seen.add(key)
+            title = (mr.get("title") or "")[:80]
+            print(
+                f"open Lightwell MR {path}!{iid} ({title}) — clearing RenovateJob {job}"
+            )
+            delete_renovate_job(job)
+            break
+        else:
+            # No open Lightwell MR — if a merged one exists and the job is still
+            # around, delete once (idempotent via _opened_mr_seen using merge iid).
+            if not opened:
+                code, _ = k8s_request("GET", f"{RENOVATE_API}/{job}")
+                if code != 200:
+                    continue
+                merged = _list_lightwell_mrs(path, "merged", per_page=5)
+                if not merged:
+                    continue
+                mr = merged[0]
+                key = f"{path}!merged!{mr.get('iid')}"
+                if key in _opened_mr_seen:
+                    continue
+                _opened_mr_seen.add(key)
+                print(
+                    f"merged Lightwell MR {path}!{mr.get('iid')} with leftover "
+                    f"RenovateJob — clearing {job}"
+                )
+                delete_renovate_job(job)
 
 
 def scan_pipelineruns() -> None:
@@ -790,7 +896,7 @@ def main() -> None:
     print(
         f"lifecycle-bridge starting guid={GUID} snow={SNOW_URL or 'off'} "
         f"eda_posts={POST_EDA_EVENTS} build_ns={BUILD_NS} app={ACME_APP} "
-        f"paths={APP_PATHS}"
+        f"renovate_ns={RENOVATE_NS} paths={APP_PATHS}"
     )
     prime = os.environ.get("PRIME_WITHOUT_POST", "true").lower() in (
         "1",
@@ -849,10 +955,16 @@ def main() -> None:
                 if code == 200 and isinstance(mrs, list):
                     for mr in mrs:
                         _merged_seen.add(f"{path}!{mr.get('iid')}")
+        # Catch up: open Lightwell MRs should already have killed their jobs.
+        try:
+            scan_open_mrs_kill_renovate()
+        except Exception as e:  # noqa: BLE001
+            print(f"prime renovate cleanup: {e}")
         print("prime complete — watching for new transitions")
 
     while True:
         try:
+            scan_open_mrs_kill_renovate()
             scan_merged_mrs()
             scan_pipelineruns()
             scan_argo_app()

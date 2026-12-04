@@ -8,7 +8,7 @@ same change.
 - **HANDOFF.md** — short operational list (what’s done / next / gotchas).
 - **ADR.md** — why we chose it (context, decision, consequences).
 
-Last synced with HANDOFF: 2026-12-04 (ADR-091 SNOW backport-brief attachments)
+Last synced with HANDOFF: 2026-12-04 (ADR-092 kill RenovateJob after MR opens)
 
 ---
 
@@ -881,6 +881,17 @@ Copy and fill for each new decision:
 | **Decision** | Install `openjdk17-jdk` + `maven` in `lw-sdlc-opencode/container/Dockerfile` (`JAVA_HOME=/usr/lib/jvm/default-jvm`, local repo under `/tmp/.m2`). Ephemeral adapt-plan Sandboxes get `MAVEN_MIRROR_URL=http://nexus.lightwell-nexus-{guid}.svc:8081/repository/maven-public` and 3Gi limit so apply can resolve `.rhlw` artifacts the same way PaC does. |
 | **Consequences** | Image grows (~200MB+). Apply Sandboxes need cluster DNS to tenant Nexus. Extends ADR-079 / ADR-013. |
 | **Status** | Done |
+
+## ADR-092 — Delete intake RenovateJob once its MR is open
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-04 |
+| **Title** | Lifecycle bridge deletes `lw-{app}` RenovateJob when a Lightwell/Renovate MR opens |
+| **Context** | Intake creates a scheduled RenovateJob (`*/5`) per platform app. After Renovate opens the bump MR the job keeps running and can reopen noise or fight later demo resets. `reset-demo-repos.sh` was the only cleanup. Module 2’s student job (`renovate-{guid}`) must stay untouched. |
+| **Decision** | `cicd-eda-bridge` polls MRs on `APP_PATHS`. When an MR looks Lightwell/Renovate (`source_branch` `renovate/*`, title `[Lightwell]`, or author contains `renovate`), delete `RenovateJob/lw-{app-slug}` in `user-{guid}-renovate` as soon as the MR is **opened**; also on **merge** and on prime catch-up if a leftover job remains after a merged Lightwell MR. Idempotent (404 OK). RBAC: Role in the renovate namespace for get/list/delete. Module 2’s `renovate-{guid}` job is never targeted. |
+| **Consequences** | Chart must roll bridge ConfigMap + RoleBinding; existing tenants need apply/rollout (ADR-051). Re-intake recreates the job for the next GAV. |
+| **Relates** | [ADR-090](#adr-090--tekton-lifecycle-snow-close-out-apply-completion-note-plan-issue-close), [ADR-012](#adr-012--renovate-for-deterministic-remediation) |
 
 ## ADR-091 — Publish-time backport brief attached to SNOW
 

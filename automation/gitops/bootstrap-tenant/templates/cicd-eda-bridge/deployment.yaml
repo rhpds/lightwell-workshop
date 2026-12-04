@@ -64,6 +64,8 @@ spec:
               value: {{ ((.Values.cicdEdaBridge | default dict).pollSeconds) | default "15" | quote }}
             - name: PRIME_WITHOUT_POST
               value: {{ ((.Values.cicdEdaBridge | default dict).primeWithoutPost) | default true | quote }}
+            - name: RENOVATE_NAMESPACE
+              value: {{ include "bootstrap-tenant.renovateNamespace" . | quote }}
             - name: VERIFY_TLS
               value: "false"
           volumeMounts:

@@ -8,7 +8,7 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
-Last updated: 2026-12-04 (ADR-091 SNOW backport-brief attachments)
+Last updated: 2026-12-04 (ADR-092 kill RenovateJob after MR opens)
 
 ## Where the pieces live
 
@@ -24,6 +24,13 @@ Last updated: 2026-12-04 (ADR-091 SNOW backport-brief attachments)
 | PR failure adapt-plan (plan issue → `/approve-plan` on issue → push onto Renovate MR; Dev Spaces on re-fail) | OpenSpec [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/) · [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction) · [ADR-082](ADR.md#adr-082--one-mr-adapt-plan-approve-on-issue) · [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure) · E2E `qa-automation/test-adapt-plan-flow.sh` · agent/runner in `rhpds/lw-sdlc-opencode` |
 
 ## Recently done
+
+- **Kill RenovateJob after MR opens (4 Dec, ADR-092).** Bridge polls
+  opened Lightwell/Renovate MRs and deletes intake `lw-{app}` jobs in
+  `user-{guid}-renovate` (Module 2 `renovate-{guid}` untouched). RBAC +
+  `RENOVATE_NAMESPACE` on the bridge Deployment. Roll live tenants
+  (ConfigMap + Role; ADR-051).
+  → [ADR-092](ADR.md#adr-092--delete-intake-renovatejob-once-its-mr-is-open)
 
 - **Backport brief → SNOW attachments (4 Dec, ADR-091).** Took snow
   Attachment API from workshop `v2-main` `846eecd` (not a hand-roll);
@@ -737,10 +744,17 @@ Orchestrator → MR Verifier, ~90s from trigger to MR.
 
 ## Next up
 
-00am. **Chart-sync ADR-091 to other tenants.** `8qwsl` has live snow-mock +
-   bridge + intake script + brief CM; `2tj57`/others still need ConfigMap
-   rolls (or Argo sync of bootstrap-tenant) so publish→attach works there.
+00an. **Intake multi-step + agent backport brief.** Move brief authorship
+   from publish into intake (after TPA blast); include affected apps;
+   enrich from osv.dev when TPA is thin; optional OpenCode for narrative.
+   Split `lightwell-intake` into Pipeline tasks with per-task logs.
+   → supersedes ADR-091 authorship (attach path stays)
+
+00am. **Chart-sync ADR-091/092 to other tenants.** `8qwsl` rolled for
+   RenovateJob teardown; other v8nml tenants still need bridge ConfigMap +
+   renovate RoleBinding (ADR-051). Brief CM/attach path likewise.
    → [ADR-091](ADR.md#adr-091--publish-time-backport-brief-attached-to-snow)
+   → [ADR-092](ADR.md#adr-092--delete-intake-renovatejob-once-its-mr-is-open)
 
 00al. **Roll ADR-090 live on all v8nml tenants.** Sync `lightwell-tenant-*`
    (bridge Deployment), rebuild/push `sdlc-opencode:v2-main`, prove benefits
