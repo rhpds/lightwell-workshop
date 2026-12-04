@@ -170,7 +170,7 @@ When measured validation is **not** green, `build-pull-request` still ends
 
 | Case | Detection | Action |
 |------|-----------|--------|
-| First failure | No `lightwell-adapt-applied` issue for this MR (and not legacy `lightwell/adapt-*`) | Async `adapt-plan` with `mode=plan` → GitLab issue + link comment on the Renovate MR |
+| First failure | No `lightwell-adapt-applied` issue for this MR (and not legacy `lightwell/adapt-*`) | Async `adapt-plan` with `mode=plan` → GitLab issue + MR comment (approve on issue **or** fix in Dev Spaces) |
 | Human gate | (same issue) | Comment `/approve-plan` or `/tweak-plan …` **on the issue only** → `mode=apply` / `mode=tweak` |
 | Re-failure | Legacy `lightwell/adapt-*` **or** Renovate MR with linked `lightwell-adapt-applied` issue | Create DevWorkspace + comment factory URL; **no** new plan run |
 
@@ -182,7 +182,7 @@ flowchart TD
   K --> F[build-pull-request Failed<br/>Merge blocked]
   K --> SB[Sandbox/adapt-* in sdlc-guid]
   SB --> I[Deterministic issue-create<br/>Proposal + Tasks + marker<br/>label lightwell-adapt-plan]
-  I --> MRLINK[mr-note: link to issue<br/>approve on issue only]
+  I --> MRLINK[mr-note: approve on issue<br/>or fix in Dev Spaces]
   I --> NOTE[issue-note: how to<br/>/approve-plan or /tweak-plan]
   NOTE --> H{GitLab issue<br/>Note Hook}
   H -->|/approve-plan| AP[EL → PipelineRun<br/>mode=apply]
