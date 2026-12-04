@@ -8,6 +8,10 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
+Last updated: 2026-12-04 (ADR-082 one-MR adapt-plan; approve on issue)
+Last updated: 2026-12-04 (remIQ agent GitLab avatar)
+Last updated: 2026-12-04 (ADR-081 GitLab remiq-agent user for adapt-plan attribution)
+Last updated: 2026-12-04 (adapt-plan issue title fix(lightwell); git author remIQ agent)
 Last updated: 2026-12-04 (ADR-080 OpenCode image JDK 17 + Maven for adapt-plan verify)
 Last updated: 2026-12-04 (ADR-079 remIQ adapt-plan issue + rgctl + apply status notes)
 Last updated: 2026-12-03 (ADR-078 PaC custom-console → OpenShift Console)
@@ -38,9 +42,27 @@ Last updated: 2026-11-19 (Module 3 procedural restructure; Antora build verified
 | Acme deployment manifests | `redhat-ads-tech/acme-deployment` — Helm chart for Argo CD app-of-apps |
 | Tekton remediation operator helper + docs | this repo — [`remediation-helper/`](remediation-helper/) (scripts + [`docs/`](remediation-helper/docs/)) |
 | Tekton remediation pipeline stages | this repo — [`PIPELINE-FLOW.md`](PIPELINE-FLOW.md) (intake ≠ app; three pipelines) |
-| PR failure adapt-plan (plan → `/approve-plan`|`/tweak-plan` → apply; Dev Spaces on re-fail) | OpenSpec [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/) · [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction) · [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure) · E2E `qa-automation/test-adapt-plan-flow.sh` · agent/runner in `rhpds/lw-sdlc-opencode` |
+| PR failure adapt-plan (plan issue → `/approve-plan` on issue → push onto Renovate MR; Dev Spaces on re-fail) | OpenSpec [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/) · [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction) · [ADR-082](ADR.md#adr-082--one-mr-adapt-plan-approve-on-issue) · [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure) · E2E `qa-automation/test-adapt-plan-flow.sh` · agent/runner in `rhpds/lw-sdlc-opencode` |
 
 ## Recently done
+
+- **One-MR adapt-plan (4 Dec, ADR-082).** Plan issue remains the only
+  `/approve-plan` gate; plan posts a link comment on the Renovate MR; apply
+  pushes adapts onto that branch (no second fix MR). PaC re-fail → Dev Spaces
+  when the Renovate MR fails after `lightwell-adapt-applied`. Rebuild
+  `sdlc-opencode` + re-seed Acme `.tekton` before demo.
+  → [ADR-082](ADR.md#adr-082--one-mr-adapt-plan-approve-on-issue)
+
+- **GitLab remIQ agent user (4 Dec, ADR-081).** User `remiq-agent` (display
+  **remIQ agent**) + PAT in `sdlc-{guid}/gitlab-remiq-agent-pat`; adapt-plan
+  Sandbox uses it for issues/notes/push/MR so UI attribution is not
+  Administrator. Plan titles stay `fix(lightwell): …`; git author matches.
+  → [ADR-081](ADR.md#adr-081--gitlab-remiq-agent-user-for-adapt-plan-attribution)
+
+- **Adapt-plan authorship + issue title (4 Dec, ADR-079).** Plan issues titled
+  `fix(lightwell): adapt for failing checks` (not "remIQ …"). Apply commits
+  use `remIQ agent <remiq-agent@lightwell.local>`. Rebuild `sdlc-opencode`.
+  → [ADR-079](ADR.md#adr-079--remiq-shaped-adapt-plan--rgctl-knowledge-graph)
 
 - **OpenCode image JDK 17 + Maven (4 Dec, ADR-080).** `sdlc-opencode` installs
   `openjdk17-jdk` + `maven` so adapt-plan apply can `mvn verify`. Adapt
@@ -51,7 +73,7 @@ Last updated: 2026-11-19 (Module 3 procedural restructure; Antora build verified
 - **remIQ adapt-plan + rgctl (4 Dec, ADR-079).** Plan issues use Coolstore-style
   remIQ sections with exact Failsafe failures; remiq skills vendored into
   `lw-sdlc-opencode`; image installs rgctl. `/approve-plan` posts start notes on
-  issue + Renovate MR; agent posts status when the fix MR lands. Rebuild
+  issue + Renovate MR; agent posts status when adapts land on that MR. Rebuild
   `sdlc-opencode` and push Acme `.tekton` for `test_failures[]`.
   → [ADR-079](ADR.md#adr-079--remiq-shaped-adapt-plan--rgctl-knowledge-graph)
 
@@ -113,13 +135,13 @@ Last updated: 2026-11-19 (Module 3 procedural restructure; Antora build verified
   adapt-plan fixes code/tests only. Upstream `mvn verify` green; rhlw IT
   failure confirmed. Still open: push app seeds to GitHub/tenant GitLabs;
   seed rhlw jar in Nexus; retarget Module 3 high-risk publish from h2 →
-  org.json; live prove bump → red PaC → `/approve-plan` → fix MR.
+  org.json; live prove bump → red PaC → `/approve-plan` → push onto Renovate MR.
   → [ADR-073](ADR.md#adr-073--wire-transfer-orgjson-adapt-plan-junction-fixture)
 
 - **Shipped gated adapt-plan + Dev Spaces (2 Dec, ADR-070/072, cluster v8nml).**
   `MODE=plan` creates the GitLab issue deterministically (no LLM flake);
-  `/approve-plan`|`/tweak-plan` → apply/tweak Sandbox. Re-fail on
-  `lightwell/adapt-*` → DevWorkspace + factory URL. Image
+  `/approve-plan`|`/tweak-plan` → apply/tweak Sandbox (push onto Renovate MR;
+  ADR-082). Re-fail after adapt applied → DevWorkspace + factory URL. Image
   `sdlc-opencode:sha-01d62ed`. Dev Spaces CheCluster Active at
   `https://devspaces.apps.cluster-v8nml.dyn.redhatworkshops.io`.
   E2E `./qa-automation/test-adapt-plan-flow.sh 2tj57` → **PASS** (issue !2).

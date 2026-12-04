@@ -59,11 +59,11 @@ flowchart TD
   B --> C[Renovate opens MR]
   C --> D[2. build-pull-request]
   D -->|green| E[Person merges]
-  D -->|not green<br/>non-adapt branch| F[adapt-plan mode=plan<br/>GitLab issue]
-  F --> Hgate{issue comment}
-  Hgate -->|/approve-plan<br/>or /tweak-plan| G[adapt-plan apply/tweak<br/>fix MR]
+  D -->|not green<br/>first failure| F[adapt-plan mode=plan<br/>issue + MR link comment]
+  F --> Hgate{issue comment only}
+  Hgate -->|/approve-plan<br/>or /tweak-plan| G[adapt-plan apply/tweak<br/>push onto Renovate MR]
   G --> D
-  D -->|not green<br/>lightwell/adapt-*| DS[Dev Spaces workspace<br/>+ comment link]
+  D -->|not green<br/>after adapt applied| DS[Dev Spaces workspace<br/>+ comment link]
   E --> H[3. build-push-to-main]
   H --> I[Argo CD deploys<br/>acme-apps-guid]
 ```
@@ -71,7 +71,7 @@ flowchart TD
 | Pipeline | Trigger | Author of the change |
 |----------|---------|----------------------|
 | `lightwell-intake` | Nexus webhook → Route/EL `lightwell-intake-{guid}` | none (orchestration only) |
-| `build-pull-request` | GitLab MR event (Pipelines as Code) | Renovate; adapt-plan fix MR after approve/tweak |
+| `build-pull-request` | GitLab MR event (Pipelines as Code) | Renovate; adapt-plan pushes onto that MR after approve/tweak |
 | `adapt-plan` | Fire-and-forget from `report-validation`, or issue Note Hook | OpenCode agent (apply/tweak only) |
 | `build-push-to-main` | GitLab push to `main` (Pipelines as Code) | merge commit |
 
@@ -168,20 +168,21 @@ adapt-plan then changes `src/main` / `src/test` only.
 When measured validation is **not** green, `build-pull-request` still ends
 **Failed** (merge stays blocked). What happens next depends on the branch.
 
-| Case | Branch | Action |
-|------|--------|--------|
-| First failure | not `lightwell/adapt-*` | Async `adapt-plan` with `mode=plan` → GitLab issue only |
-| Human gate | (same issue) | Comment `/approve-plan` or `/tweak-plan …` → `mode=apply` / `mode=tweak` |
-| Re-failure | `lightwell/adapt-*` | Create DevWorkspace + comment factory URL; **no** new plan run |
+| Case | Detection | Action |
+|------|-----------|--------|
+| First failure | No `lightwell-adapt-applied` issue for this MR (and not legacy `lightwell/adapt-*`) | Async `adapt-plan` with `mode=plan` → GitLab issue + link comment on the Renovate MR |
+| Human gate | (same issue) | Comment `/approve-plan` or `/tweak-plan …` **on the issue only** → `mode=apply` / `mode=tweak` |
+| Re-failure | Legacy `lightwell/adapt-*` **or** Renovate MR with linked `lightwell-adapt-applied` issue | Create DevWorkspace + comment factory URL; **no** new plan run |
 
 ```mermaid
 flowchart TD
-  RV[report-validation<br/>not green] --> BR{branch lightwell/adapt-*?}
+  RV[report-validation<br/>not green] --> BR{adapt already applied?}
   BR -->|no — first failure| B[Write failure bundle]
   B --> K[PipelineRun adapt-plan<br/>mode=plan]
   K --> F[build-pull-request Failed<br/>Merge blocked]
   K --> SB[Sandbox/adapt-* in sdlc-guid]
   SB --> I[Deterministic issue-create<br/>Proposal + Tasks + marker<br/>label lightwell-adapt-plan]
+  I --> MRLINK[mr-note: link to issue<br/>approve on issue only]
   I --> NOTE[issue-note: how to<br/>/approve-plan or /tweak-plan]
   NOTE --> H{GitLab issue<br/>Note Hook}
   H -->|/approve-plan| AP[EL → PipelineRun<br/>mode=apply]
@@ -190,9 +191,9 @@ flowchart TD
   TW --> AG
   AG --> X[Implement src/main, src/test,<br/>REMEDIATION.md — never pom.xml]
   X --> V{mvn verify<br/>green?}
-  V -->|yes| FIX[Fix MR Closes #issue<br/>label lightwell-adapt-applied]
-  V -->|no after rounds| FIND[issue-note findings]
-  FIX -.->|PaC on fix branch| RV2[build-pull-request again]
+  V -->|yes| FIX[Push onto Renovate MR<br/>label lightwell-adapt-applied]
+  V -->|no after rounds| FIND[issue-note + mr-note findings]
+  FIX -.->|PaC on same MR| RV2[build-pull-request again]
   BR -->|yes — re-fail| DS[DevWorkspace in<br/>devspaces-guid]
   DS --> L[Comment Dev Spaces<br/>factory URL on issue / MR]
 ```
@@ -201,9 +202,9 @@ flowchart TD
 
 | `mode` | How it starts | What runs |
 |--------|---------------|-----------|
-| `plan` | `report-validation` kickoff | Runner creates/updates the issue via `gitlab_api.py` (**no LLM**). Stops. |
-| `apply` | Issue comment `/approve-plan` → EventListener `adapt-plan-issue-note` | Ephemeral Sandbox + OpenCode agent implements the plan, opens fix MR |
-| `tweak` | Issue comment `/tweak-plan …` → same EL | Agent revises Proposal/Tasks from the comment, then implements |
+| `plan` | `report-validation` kickoff | Runner creates/updates the issue via `gitlab_api.py` (**no LLM**), comments link on Renovate MR. Stops. |
+| `apply` | Issue comment `/approve-plan` → EventListener `adapt-plan-issue-note` | Ephemeral Sandbox + OpenCode agent implements the plan, pushes onto the Renovate MR |
+| `tweak` | Issue comment `/tweak-plan …` → same EL | Agent revises Proposal/Tasks from the comment, then implements on that same MR |
 
 Params: `bundle-json`, `run-id`, `mode` (default `plan`), `issue-iid`, `comment-body`.
 
@@ -265,9 +266,9 @@ reconciles; `wait-for-argo` is what tells the incident the rollout finished.
 |-------|--------------------|
 | `lightwell-intake` | PipelineRun Succeeded; SNOW parent open; **TPA** blast radius resolved; RenovateJob(s) for platform-owned (`remediation_owner=platform`) hits |
 | Renovate | MR(s) with dependency bump (and policy/risk text on Path 2) |
-| `build-pull-request` | Always: factory URL in description + `devspaces/open` status (ADR-077). Green: validation table filled; Merge enabled. Not green on a bump MR: async `mode=plan` issue (ADR-070). Not green on `lightwell/adapt-*`: eager DevWorkspace (ADR-072 only). Merge stays blocked |
-| Human gate | `/approve-plan` or `/tweak-plan …` on the plan issue → apply/tweak → fix MR (`Closes #iid`) |
-| Person merges | A human merges the bump MR (and the fix MR when the failure junction ran) |
+| `build-pull-request` | Always: factory URL in description + `devspaces/open` status (ADR-077). Green: validation table filled; Merge enabled. Not green on a bump MR: async `mode=plan` issue + MR link (ADR-070 / ADR-082). Not green after adapt applied: eager DevWorkspace (ADR-072). Merge stays blocked |
+| Human gate | `/approve-plan` or `/tweak-plan …` on the plan issue only → apply/tweak → push onto Renovate MR |
+| Person merges | A human merges the (one) Renovate MR once green |
 | `build-push-to-main` | Image in Nexus OCI; SBOM in TPA; promote commit on `acme-deployment`; Argo Healthy |
 | Close-out | Child/parent SNOW resolved when rollout is healthy; failed wait leaves child open with a comment |
 
@@ -324,11 +325,11 @@ Fixture for the red path: [ADR-073](ADR.md#adr-073--wire-transfer-orgjson-adapt-
 | **1** | Confirm intake Succeeded; open SNOW parent and the `wire-transfer-svc` child | OpenShift Pipelines → `build-{guid}`; Snow mock |
 | **2** | Wait for the Renovate MR (pom bump only; can take a few minutes on the `*/5` schedule) | GitLab → `acme-{guid}/wire-transfer-svc` |
 | **3** | Open that MR; watch `build-pull-request` go **red** (validation table: failed ITs / nesting 512). Do **not** merge | GitLab MR + Pipelines `build-{guid}` |
-| **4** | Open the adapt-plan issue (Proposal + Tasks, label `lightwell-adapt-plan`) | GitLab → Issues |
+| **4** | From the red Renovate MR, follow the remIQ comment to the adapt-plan issue (Proposal + Tasks, label `lightwell-adapt-plan`) | GitLab MR → Issues |
 | **5** | On the **issue** (not the MR), comment **`/approve-plan`** (or `/tweak-plan …`) | GitLab issue note |
-| **6** | Wait for the fix MR (`Closes #…`; changes only under `src/main` / `src/test`) and its PaC run | GitLab MRs + Pipelines |
-| **7** | Check evidence: green validation table — or, if the adapt branch fails again, open the Dev Spaces factory link on the issue/MR | GitLab MR / Dev Spaces |
-| **8** | Merge the **fix MR**, then the **bump MR** (dependency + adaptations both on `main`) | GitLab |
+| **6** | Wait for adapt commits on the **same Renovate MR** (`src/main` / `src/test` only) and its PaC re-run | GitLab MR + Pipelines |
+| **7** | Check evidence: green validation table — or, if that MR fails again after adapt, open the Dev Spaces factory link on the issue/MR | GitLab MR / Dev Spaces |
+| **8** | Merge the **one Renovate MR** (dependency bump + adaptations) | GitLab |
 | **9** | Watch `build-push-to-main` Succeeded → Argo `acme-apps-{guid}` Healthy → SNOW child/parent resolve | Pipelines + Argo CD + Snow |
 
 Green bumps (e.g. benefits) skip steps **4–7**: red never happens → merge after green PaC → same step **9**.

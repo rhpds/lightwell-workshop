@@ -176,16 +176,32 @@ spec:
                               secretKeyRef:
                                 name: gitlab-credentials
                                 key: url
+                          # Prefer remIQ agent PAT so issues/notes/pushes/MRs show as remIQ agent.
+                          # Falls back to root only if create-gitlab-tenant has not seeded the secret yet.
+                          - name: GITLAB_USERNAME
+                            valueFrom:
+                              secretKeyRef:
+                                name: gitlab-remiq-agent-pat
+                                key: username
+                                optional: true
                           - name: GITLAB_PAT
                             valueFrom:
                               secretKeyRef:
-                                name: gitlab-root-pat
+                                name: gitlab-remiq-agent-pat
                                 key: token
+                                optional: true
                           - name: GITLAB_TOKEN
+                            valueFrom:
+                              secretKeyRef:
+                                name: gitlab-remiq-agent-pat
+                                key: token
+                                optional: true
+                          - name: GITLAB_PAT_FALLBACK
                             valueFrom:
                               secretKeyRef:
                                 name: gitlab-root-pat
                                 key: token
+                                optional: true
                           - name: DEVSPACES_FACTORY_BASE
                             value: {{ include "bootstrap-tenant.devspacesFactoryBase" . | quote }}
                           - name: DEVSPACES_WORKSPACE_NAME

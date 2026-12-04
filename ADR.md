@@ -8,7 +8,7 @@ same change.
 - **HANDOFF.md** — short operational list (what’s done / next / gotchas).
 - **ADR.md** — why we chose it (context, decision, consequences).
 
-Last synced with HANDOFF: 2026-12-03 (Dev Spaces factory links on MRs — TODO)
+Last synced with HANDOFF: 2026-12-04 (ADR-082 one-MR adapt-plan)
 
 ---
 
@@ -764,9 +764,9 @@ Copy and fill for each new decision:
 | **Date** | 2026-12-02 |
 | **Title** | Failed `build-pull-request` opens a plan issue; `/approve-plan` or `/tweak-plan` starts apply on an ephemeral Agent Sandbox |
 | **Context** | Not-green validation needs an agent fix loop that scales on Agent Sandbox, but implementation must not run until a human gates the plan on the failure issue. Tekton must not park waiting for that person. |
-| **Decision** | (1) On not-green measured validation for a **non-adapt** MR, `report-validation` writes a failure bundle and **asynchronously** creates PipelineRun `adapt-plan` with `mode=plan`; parent ends **Failed**. (2) Each run creates its own `Sandbox/adapt-…` in `sdlc-{guid}`. (3) `MODE=plan` **deterministically** creates/updates the GitLab issue (Proposal + Tasks + `/approve-plan`|`/tweak-plan` note) via `gitlab_api.py` — no LLM — and does **not** implement. (4) Human gate = issue comment `/approve-plan` or `/tweak-plan …` → EventListener `adapt-plan-issue-note` starts `mode=apply|tweak`. (5) Apply/tweak uses the OpenCode agent under `src/main/`, `src/test/`, `REMEDIATION.md`, opens fix MR (`Closes #iid`). (6) Never edit `pom.xml`. (7) Delete the ephemeral Sandbox when the runner exits. (8) Second failure on an adapt fix branch → [ADR-072](#adr-072--dev-spaces-on-adapt-plan-re-failure). |
+| **Decision** | (1) On not-green measured validation for a **non-adapt** MR, `report-validation` writes a failure bundle and **asynchronously** creates PipelineRun `adapt-plan` with `mode=plan`; parent ends **Failed**. (2) Each run creates its own `Sandbox/adapt-…` in `sdlc-{guid}`. (3) `MODE=plan` **deterministically** creates/updates the GitLab issue (Proposal + Tasks + `/approve-plan`|`/tweak-plan` note) via `gitlab_api.py` — no LLM — and does **not** implement; then comments on the Renovate MR with a link to that issue. (4) Human gate = issue comment `/approve-plan` or `/tweak-plan …` → EventListener `adapt-plan-issue-note` starts `mode=apply|tweak` (approve on the issue only). (5) Apply/tweak uses the OpenCode agent under `src/main/`, `src/test/`, `REMEDIATION.md`, and **pushes onto the original Renovate MR branch** (one MR — [ADR-082](#adr-082--one-mr-adapt-plan-approve-on-issue)). (6) Never edit `pom.xml`. (7) Delete the ephemeral Sandbox when the runner exits. (8) Second failure after adapt applied → [ADR-072](#adr-072--dev-spaces-on-adapt-plan-re-failure). |
 | **Consequences** | Plan is reliable without model tool-permission flakes; apply/tweak still need LLM. Requires issue Note Hook + EL, Pipeline params `mode`/`issue-iid`/`comment-body`, and image tag with the gated runner. E2E: `qa-automation/test-adapt-plan-flow.sh`. Spec: [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/). |
-| **Relates** | [ADR-069](#adr-069--tekton-runs-are-the-remediation-control-plane), [ADR-067](#adr-067--use-the-red-hat-build-of-agent-sandbox), [ADR-072](#adr-072--dev-spaces-on-adapt-plan-re-failure), [PIPELINE-FLOW.md](PIPELINE-FLOW.md) |
+| **Relates** | [ADR-069](#adr-069--tekton-runs-are-the-remediation-control-plane), [ADR-067](#adr-067--use-the-red-hat-build-of-agent-sandbox), [ADR-072](#adr-072--dev-spaces-on-adapt-plan-re-failure), [ADR-082](#adr-082--one-mr-adapt-plan-approve-on-issue), [PIPELINE-FLOW.md](PIPELINE-FLOW.md) |
 
 ---
 
@@ -789,11 +789,11 @@ Copy and fill for each new decision:
 | Field | Content |
 |-------|---------|
 | **Date** | 2026-12-02 |
-| **Title** | When an adapt-plan fix MR fails CI again, open a tenant Dev Spaces workspace and comment the link |
+| **Title** | When adapt-plan still fails CI after apply, open a tenant Dev Spaces workspace and comment the link |
 | **Context** | After `/approve-plan` or `/tweak-plan`, the agent may still leave tests red. Looping more autonomous apply runs is the wrong next step for a demo failure scenario — a human needs an IDE. |
-| **Decision** | (1) Install OpenShift Dev Spaces (CodeReady) cluster-wide via OLM Subscription + `CheCluster` (`automation/gitops/cluster/devspaces`, infra Application). (2) Each tenant gets namespace `devspaces-{guid}` and RBAC so the `pipeline` SA can create `DevWorkspace` CRs. (3) When `report-validation` fails on a branch `lightwell/adapt-*`, create a DevWorkspace for that repo/revision and comment a factory URL (and workspace name) on the linked issue (`Closes #N`) or the MR. (4) Do **not** start another `mode=plan` adapt-plan run for that branch. |
+| **Decision** | (1) Install OpenShift Dev Spaces (CodeReady) cluster-wide via OLM Subscription + `CheCluster` (`automation/gitops/cluster/devspaces`, infra Application). (2) Each tenant gets namespace `devspaces-{guid}` and RBAC so the `pipeline` SA can create `DevWorkspace` CRs. (3) When `report-validation` fails after adapt has been applied — legacy `lightwell/adapt-*` branches **or** the Renovate MR with a linked issue labeled `lightwell-adapt-applied` ([ADR-082](#adr-082--one-mr-adapt-plan-approve-on-issue)) — create a DevWorkspace for that repo/revision and comment a factory URL on the plan issue or MR. (4) Do **not** start another `mode=plan` adapt-plan run for that failure. |
 | **Consequences** | Depends on Dev Spaces / DevWorkspace operators becoming Ready before the second failure. Factory base URL defaults to `https://devspaces.{deployer.domain}`; override via `sdlc.adaptPlan.devspaces.factoryBaseUrl` if the CheCluster Route differs. |
-| **Relates** | [ADR-070](#adr-070--build-pull-request-failure-adapt-plan-junction), [PIPELINE-FLOW.md](PIPELINE-FLOW.md) |
+| **Relates** | [ADR-070](#adr-070--build-pull-request-failure-adapt-plan-junction), [ADR-082](#adr-082--one-mr-adapt-plan-approve-on-issue), [PIPELINE-FLOW.md](PIPELINE-FLOW.md) |
 
 ---
 
@@ -803,9 +803,9 @@ Copy and fill for each new decision:
 |-------|---------|
 | **Date** | 2026-12-02 |
 | **Title** | Intentional red `build-pull-request` via `org.json` nesting-depth remediation on `wire-transfer-svc` |
-| **Context** | ADR-070 needs a reliable not-green validation that is a correct Lightwell remediation with changed behaviour — not a drop-in version bump. Chuck’s CVE-2022-45688 / `org.json` nesting hard-stop is the inspiration; the lab must still keep Renovate on `pom.xml` and adapt-plan on `src/main` + `src/test` only (two MRs, not one combined PR). |
-| **Decision** | (1) `wire-transfer-svc` declares `org.json:json:20220320` and uses `SwiftMessageParser` (`JSONML`) for optional partner SWIFT XML. (2) `SwiftMessageParserIT`: realistic depth (~30) passes on both jars; pathological depth (600) asserts “still parses” on upstream and fails on `20220320.0.0.rhlw-00003` with `JSONException: Maximum nesting depth of 512 reached`. (3) Demo trigger GAV for the junction is that rhlw coordinate (seed Nexus via `publish-remediation.sh` / public Lightwell demo repo). (4) Flow remains Renovate bump MR → red PaC → adapt-plan plan issue → `/approve-plan` → fix MR (catch at boundary + flip stress test to expect rejection). (5) Keep `h2` in the pom for other paths; Module 3 high-risk narrative should switch to org.json when content is updated. |
-| **Consequences** | Proven locally: upstream `mvn verify` green; same IT red on the rhlw jar. Content / helper publish defaults and SBOM→TPA matching for `org.json` still need follow-through. Do not teach a single agent PR that edits `pom.xml`. |
+| **Context** | ADR-070 needs a reliable not-green validation that is a correct Lightwell remediation with changed behaviour — not a drop-in version bump. Chuck’s CVE-2022-45688 / `org.json` nesting hard-stop is the inspiration; the lab keeps Renovate editing `pom.xml` and adapt-plan editing `src/main` + `src/test` only — same Renovate MR after approve ([ADR-082](#adr-082--one-mr-adapt-plan-approve-on-issue)). |
+| **Decision** | (1) `wire-transfer-svc` declares `org.json:json:20220320` and uses `SwiftMessageParser` (`JSONML`) for optional partner SWIFT XML. (2) `SwiftMessageParserIT`: realistic depth (~30) passes on both jars; pathological depth (600) asserts “still parses” on upstream and fails on `20220320.0.0.rhlw-00003` with `JSONException: Maximum nesting depth of 512 reached`. (3) Demo trigger GAV for the junction is that rhlw coordinate (seed Nexus via `publish-remediation.sh` / public Lightwell demo repo). (4) Flow remains Renovate bump MR → red PaC → adapt-plan plan issue → `/approve-plan` → push adapts onto that MR (catch at boundary + flip stress test to expect rejection). (5) Keep `h2` in the pom for other paths; Module 3 high-risk narrative should switch to org.json when content is updated. |
+| **Consequences** | Proven locally: upstream `mvn verify` green; same IT red on the rhlw jar. Content / helper publish defaults and SBOM→TPA matching for `org.json` still need follow-through. Do not teach the agent to edit `pom.xml`. |
 | **Relates** | [ADR-070](#adr-070--build-pull-request-failure-adapt-plan-junction), [ADR-016](#adr-016--trigger-artifacts-must-match-app-poms), [PIPELINE-FLOW.md](PIPELINE-FLOW.md) |
 
 ## ADR-074 — Seed Acme apps from GitHub `v2-main`
@@ -856,8 +856,19 @@ Copy and fill for each new decision:
 | **Date** | 2026-12-04 |
 | **Title** | Adapt-plan issues follow remIQ Coolstore format; apply uses rgctl + status notes |
 | **Context** | Plan issues were a thin Failure/Proposal/Tasks stub without exact Failsafe details. remIQ ([sshaaf/remiq](https://github.com/sshaaf/remiq), Coolstore issue style) already produces Verdict / call sites / OpenSpec tasks / approval gate, and uses [rgctl](https://rgctl.io) for the knowledge graph. Apply after `/approve-plan` also exited without durable status on the issue or Renovate MR. |
-| **Decision** | (1) `report-validation` attaches `test_failures[]` (classname, name, message, stacktrace) to the failure bundle. (2) `MODE=plan` writes a remIQ-shaped GitLab issue (labels `lightwell-adapt-plan,remiq`) matching the Coolstore template, including exact test failures. (3) Vendor remiq skills into `lw-sdlc-opencode` and install `rgctl` (+ remiq wrapper) in the OpenCode image; adapt-plan agent must `rgctl discover .` before edits. (4) On `/approve-plan`|/`tweak-plan`, the runner immediately `issue-note` + `mr-note` that apply has started; the agent posts status notes (fix MR URL or findings) when done. |
+| **Decision** | (1) `report-validation` attaches `test_failures[]` (classname, name, message, stacktrace) to the failure bundle. (2) `MODE=plan` writes a remIQ-shaped GitLab issue titled `fix(lightwell): adapt for failing checks` (labels `lightwell-adapt-plan,remiq`) matching the Coolstore body template, including exact test failures — no "remIQ" in the issue title — and links that issue from the Renovate MR ([ADR-082](#adr-082--one-mr-adapt-plan-approve-on-issue)). (3) Vendor remiq skills into `lw-sdlc-opencode` and install `rgctl` (+ remiq wrapper) in the OpenCode image; adapt-plan agent must `rgctl discover .` before edits. (4) On `/approve-plan`|/`tweak-plan`, the runner immediately `issue-note` + `mr-note` that apply has started; the agent posts status notes (what changed / findings) on the issue and Renovate MR when done. (5) Apply commits use git identity `remIQ agent <remiq-agent@lightwell.local>`. |
 | **Consequences** | Requires rebuilding `sdlc-opencode` and re-seeding Acme `.tekton/build-pull-request.yaml`. Plan issues get larger bodies. Apply still must not edit `pom.xml`. Extends ADR-070. |
+| **Status** | Done |
+
+## ADR-081 — GitLab remIQ agent user for adapt-plan attribution
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-04 |
+| **Title** | Dedicated GitLab user `remiq-agent` (display **remIQ agent**) owns adapt-plan API + git push |
+| **Context** | Commit author `remIQ agent` alone still left GitLab issues, notes, pushes, and MRs attributed to Administrator because adapt-plan used `gitlab-root-pat`. |
+| **Decision** | `create-gitlab-tenant` ensures user `remiq-agent` (name `remIQ agent`, avatar from `files/gitlab/remiq-agent-avatar.jpg`), Maintainer on `acme-{guid}`, PAT in Secret `gitlab-remiq-agent-pat` in `sdlc-{guid}`. Adapt-plan Sandboxes mount that PAT as `GITLAB_PAT`/`GITLAB_TOKEN` (optional fallback to root). Plan issue titles stay `fix(lightwell): …`. |
+| **Consequences** | Comments and MRs show remIQ agent in the GitLab UI. Root remains for bootstrap/webhooks/Renovate. Re-sync rotates the agent PAT. Extends ADR-079. |
 | **Status** | Done |
 
 ## ADR-080 — OpenCode image includes JDK 17 + Maven
@@ -866,10 +877,23 @@ Copy and fill for each new decision:
 |-------|---------|
 | **Date** | 2026-12-04 |
 | **Title** | Bake OpenJDK 17 and Maven into `sdlc-opencode` for adapt-plan `mvn verify` |
-| **Context** | After `/approve-plan`, the adapt-plan agent edits Acme sources then must run `mvn verify`. The Alpine OpenCode image had no JDK/Maven, so apply skipped verification and opened fix MRs untested. PaC already builds with `ubi9/openjdk-17`. |
+| **Context** | After `/approve-plan`, the adapt-plan agent edits Acme sources then must run `mvn verify`. The Alpine OpenCode image had no JDK/Maven, so apply skipped verification and pushed untested adapts. PaC already builds with `ubi9/openjdk-17`. |
 | **Decision** | Install `openjdk17-jdk` + `maven` in `lw-sdlc-opencode/container/Dockerfile` (`JAVA_HOME=/usr/lib/jvm/default-jvm`, local repo under `/tmp/.m2`). Ephemeral adapt-plan Sandboxes get `MAVEN_MIRROR_URL=http://nexus.lightwell-nexus-{guid}.svc:8081/repository/maven-public` and 3Gi limit so apply can resolve `.rhlw` artifacts the same way PaC does. |
 | **Consequences** | Image grows (~200MB+). Apply Sandboxes need cluster DNS to tenant Nexus. Extends ADR-079 / ADR-013. |
 | **Status** | Done |
+
+## ADR-082 — One-MR adapt-plan (approve on issue)
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-04 |
+| **Title** | Plan issue is the only approval gate; adapts push onto the Renovate MR |
+| **Context** | A second `lightwell/adapt-*` fix MR confused demos: reviewers chased two MRs, and GitLab attribution / Dev Spaces wiring assumed `Closes #N` on that fix branch. Users should stay on the Renovate bump MR while the plan lives in a linked issue. |
+| **Decision** | (1) `MODE=plan` creates the plan issue, then posts an MR note linking to it and stating approval is **issue-only**. (2) `/approve-plan` and `/tweak-plan` remain on the issue (EventListener unchanged). (3) Apply/tweak checks out the Renovate MR head, implements under `src/main` / `src/test` / `REMEDIATION.md`, and `git push`es that branch — **no** `mr-create` / second MR. (4) Status notes go on the issue and the Renovate MR. (5) Post-apply re-failure → Dev Spaces when the Renovate MR fails again and a linked issue has `lightwell-adapt-applied` ([ADR-072](#adr-072--dev-spaces-on-adapt-plan-re-failure)). |
+| **Consequences** | One MR to merge (pom bump + code adapt). Rebuild `sdlc-opencode` so runner/agent prompts match. Re-seed Acme PaC for re-fail detection. Legacy `lightwell/adapt-*` still treated as adapt re-fail. Extends ADR-070 / ADR-079. |
+| **Relates** | [ADR-070](#adr-070--build-pull-request-failure-adapt-plan-junction), [ADR-072](#adr-072--dev-spaces-on-adapt-plan-re-failure), [ADR-079](#adr-079--remiq-shaped-adapt-plan--rgctl-knowledge-graph) |
+
+---
 
 ## ADR-078 — PaC status links use OpenShift Console
 
@@ -898,6 +922,8 @@ Copy and fill for each new decision:
 | PaC GitLab links → OpenShift Console | ADR-078 |
 | remIQ-shaped adapt-plan + rgctl | ADR-079 |
 | OpenCode image JDK 17 + Maven | ADR-080 |
+| GitLab remIQ agent user for adapt-plan | ADR-081 |
+| One-MR adapt-plan (approve on issue) | ADR-082 |
 | No Lightwell credentials / inject later | ADR-001 |
 | Dashboard off by default | ADR-002 |
 | EDA JTs per org | ADR-003 |

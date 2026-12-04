@@ -211,7 +211,7 @@ sdlc:
   opencodeServerPassword: "" # default tenant password if empty
   # Ephemeral Agent Sandbox per build-pull-request failure (ADR-070).
   # First run MODE=plan (issue only). Apply/tweak only after /approve-plan
-  # or /tweak-plan on that issue. Second CI failure on an adapt fix MR opens
+  # or /tweak-plan on that issue. Second CI failure after adapt applied opens
   # a tenant Dev Spaces workspace and comments the link (ADR-071).
   adaptPlan:
     enabled: true

@@ -16,9 +16,21 @@ spec:
     spec:
       serviceAccountName: lightwell-tenant-jobs
       restartPolicy: OnFailure
+      {{- if and .Values.sdlc.enabled (.Values.sdlc.adaptPlan.enabled | default true) }}
+      volumes:
+        - name: remiq-agent-avatar
+          configMap:
+            name: remiq-agent-avatar
+      {{- end }}
       containers:
         - name: create-gitlab-tenant
           image: {{ .Values.jobAnsibleImage }}
+          {{- if and .Values.sdlc.enabled (.Values.sdlc.adaptPlan.enabled | default true) }}
+          volumeMounts:
+            - name: remiq-agent-avatar
+              mountPath: /avatars
+              readOnly: true
+          {{- end }}
           command:
             - /bin/bash
             - -c
@@ -127,6 +139,68 @@ spec:
                 --from-literal=RENOVATE_TOKEN="${RBOT_PAT}" \
                 --dry-run=client -o yaml | oc apply -f -
               echo "renovate-token (renovate-bot PAT) stored in ${RENOVATE_NS}"
+              {{- end }}
+
+              {{- if and .Values.sdlc.enabled (.Values.sdlc.adaptPlan.enabled | default true) }}
+              # remIQ agent — GitLab identity for adapt-plan issues/notes/pushes/MRs
+              # (commit author is also remIQ agent; PAT owner must match for UI attribution).
+              REMIQ_USER="remiq-agent"
+              # Random password — tenant passwords often fail GitLab's "common combinations" check.
+              REMIQ_PASS="$(openssl rand -base64 24 2>/dev/null | tr -d '/+=' | cut -c1-20)Aa1!"
+              SDLC_NS="{{ include "bootstrap-tenant.sdlcNamespace" . }}"
+              echo "Ensuring remiq-agent user (display name: remIQ agent)..."
+              CODE=$(curl -sk -o /tmp/remiq.json -w '%{http_code}' \
+                -H "PRIVATE-TOKEN: ${ROOT_TOKEN}" -H "Content-Type: application/json" \
+                -X POST "${GITLAB_HOST}/api/v4/users" \
+                -d "{\"username\":\"${REMIQ_USER}\",\"name\":\"remIQ agent\",\"email\":\"remiq-agent@acme.example.com\",\"password\":\"${REMIQ_PASS}\",\"skip_confirmation\":true}")
+              if [ "${CODE}" != "201" ] && [ "${CODE}" != "409" ]; then
+                echo "WARN: remiq-agent user create HTTP ${CODE}"; cat /tmp/remiq.json
+              fi
+              REMIQ_ID=$(curl -sk -H "PRIVATE-TOKEN: ${ROOT_TOKEN}" "${GITLAB_HOST}/api/v4/users?username=${REMIQ_USER}" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d[0]['id'] if d else '')")
+              if [ -n "${REMIQ_ID}" ]; then
+                # Keep display name + avatar correct on re-sync (409 create leaves defaults).
+                if [ -f /avatars/remiq-agent-avatar.jpg ]; then
+                  echo "Uploading remIQ agent avatar..."
+                  curl -sk -o /dev/null -H "PRIVATE-TOKEN: ${ROOT_TOKEN}" \
+                    -X PUT "${GITLAB_HOST}/api/v4/users/${REMIQ_ID}" \
+                    -F "name=remIQ agent" \
+                    -F "avatar=@/avatars/remiq-agent-avatar.jpg;type=image/jpeg" || true
+                else
+                  curl -sk -o /dev/null -H "PRIVATE-TOKEN: ${ROOT_TOKEN}" -H "Content-Type: application/json" \
+                    -X PUT "${GITLAB_HOST}/api/v4/users/${REMIQ_ID}" \
+                    -d '{"name":"remIQ agent"}' || true
+                fi
+
+                echo "Adding remiq-agent to group ${GROUP} as Maintainer..."
+                CODE=$(curl -sk -o /tmp/remiqmem.json -w '%{http_code}' \
+                  -H "PRIVATE-TOKEN: ${ROOT_TOKEN}" -H "Content-Type: application/json" \
+                  -X POST "${GITLAB_HOST}/api/v4/groups/${GROUP_ID}/members" \
+                  -d "{\"user_id\":${REMIQ_ID},\"access_level\":40}")
+                if [ "${CODE}" != "201" ] && [ "${CODE}" != "409" ]; then
+                  echo "WARN: remiq-agent group membership HTTP ${CODE}"; cat /tmp/remiqmem.json
+                fi
+
+                echo "Creating PAT for remiq-agent (user_id=${REMIQ_ID})..."
+                PAT_EXPIRY=$(date -u -d "+364 days" +%Y-%m-%d 2>/dev/null || date -u -v+364d +%Y-%m-%d)
+                PAT_RESPONSE=$(curl -sk -H "PRIVATE-TOKEN: ${ROOT_TOKEN}" -H "Content-Type: application/json" \
+                  -X POST "${GITLAB_HOST}/api/v4/users/${REMIQ_ID}/personal_access_tokens" \
+                  -d "{\"name\":\"remiq-agent-pat-{{ .Values.guid }}\",\"scopes\":[\"api\",\"read_repository\",\"write_repository\"],\"expires_at\":\"${PAT_EXPIRY}\"}")
+                REMIQ_PAT=$(echo "${PAT_RESPONSE}" | python3 -c "import json,sys; print(json.load(sys.stdin).get('token',''))" 2>/dev/null || true)
+                if [ -z "${REMIQ_PAT}" ]; then
+                  echo "WARN: could not create remiq-agent PAT. Response: ${PAT_RESPONSE}"
+                  echo "Falling back to root token for adapt-plan"
+                  REMIQ_PAT="${ROOT_TOKEN}"
+                else
+                  echo "remiq-agent PAT created successfully (expires ${PAT_EXPIRY})"
+                fi
+                oc create secret generic gitlab-remiq-agent-pat -n "${SDLC_NS}" \
+                  --from-literal=token="${REMIQ_PAT}" \
+                  --from-literal=username="${REMIQ_USER}" \
+                  --dry-run=client -o yaml | oc apply -f -
+                echo "gitlab-remiq-agent-pat stored in ${SDLC_NS}"
+              else
+                echo "WARN: remiq-agent user id not found — adapt-plan will keep using root PAT until fixed"
+              fi
               {{- end }}
 
               seed_app() {

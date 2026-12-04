@@ -1,0 +1,12 @@
+{{- if and .Values.sdlc.enabled (.Values.sdlc.adaptPlan.enabled | default true) }}
+# Avatar for GitLab user remiq-agent (display name remIQ agent). Mounted by create-gitlab-tenant.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: remiq-agent-avatar
+  namespace: {{ include "bootstrap-tenant.jobNamespace" . }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+binaryData:
+  remiq-agent-avatar.jpg: {{ .Files.Get "files/gitlab/remiq-agent-avatar.jpg" | b64enc }}
+{{- end }}
