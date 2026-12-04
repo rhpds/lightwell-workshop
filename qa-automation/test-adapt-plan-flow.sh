@@ -241,6 +241,9 @@ for m in mrs:
           stage fix-mr PASS "no MR; issue #${HIT} labeled lightwell-adapt-applied (findings path)"
         elif [[ "${REPORT[*]}" == *"PASS|pipelinerun|"* ]]; then
           stage fix-mr SKIP "MODE=plan: issue only; fix MR waits for /approve-plan|/tweak-plan"
+# After a live /approve-plan apply, operators can assert Adaptation Complete:
+#   curl …/issues/$IID/notes | grep -F 'Adaptation Complete'
+# Plan-issue close after Renovate MR merge: issue state=closed (ADR-090).
         else
           stage fix-mr SKIP "pipeline did not succeed; fix MR not expected"
         fi

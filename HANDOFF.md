@@ -8,45 +8,7 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
-Last updated: 2026-12-04 (Module 3 adapt-plan Showroom steps → push main for seats)
-Last updated: 2026-12-04 (Showroom `adapt-plan` publish + hard-stop attachment)
-Last updated: 2026-12-04 (plan issue: threat-model.json under Verdict + attach)
-Last updated: 2026-12-04 (adapt-28 plan issue #14 after ADR-089 ash/cp fixes)
-Last updated: 2026-12-04 (apply pushed to orphan mr-N; fix source_branch push)
-Last updated: 2026-12-04 (ADR-088 applied in adapt-plan-autonomous.sh; rebuild image)
-Last updated: 2026-12-04 (apply idle: .rgctl dirt skips nudge — ADR-088)
-Last updated: 2026-12-04 (clean cycle: fixture hard-stop → !25 red → #11 plan)
-Last updated: 2026-12-04 (adapt-plan: ship dual-scan image; issue-create refreshes body)
-Last updated: 2026-12-04 (ADR-087: fixture hard-stop jar; !24 PaC red + adapt-plan)
-Last updated: 2026-12-04 (green PaC: publish restamps upstream org.json — not hard-stop jar)
-Last updated: 2026-12-04 (ADR-086 adapt-plan: deep-look on main + MR already-fixed report)
-Last updated: 2026-12-04 (adapt-plan: OSV fixed→last_affected so taint runs)
-Last updated: 2026-12-04 (ADR-085 publish OSV: GHSA enrich + org.json sinks)
-Last updated: 2026-12-04 (adapt-plan: rgctl discover --full + Always pull)
-Last updated: 2026-12-04 (ADR-084 Renovate versioning allows BASE.0.0.rhlw)
-Last updated: 2026-12-04 (ADR-083 remIQ deep-look: TPA OSV + rgctl on plan)
-Last updated: 2026-12-04 (ADR-082 one-MR adapt-plan; approve on issue)
-Last updated: 2026-12-04 (remIQ agent GitLab avatar)
-Last updated: 2026-12-04 (ADR-081 GitLab remiq-agent user for adapt-plan attribution)
-Last updated: 2026-12-04 (adapt-plan issue title fix(lightwell); git author remIQ agent)
-Last updated: 2026-12-04 (ADR-080 OpenCode image JDK 17 + Maven for adapt-plan verify)
-Last updated: 2026-12-04 (ADR-079 remIQ adapt-plan issue + rgctl + apply status notes)
-Last updated: 2026-12-03 (ADR-078 PaC custom-console → OpenShift Console)
-Last updated: 2026-12-03 (ADR-077 acme-labs lives in user-{guid}-devspaces)
-Last updated: 2026-12-03 (ADR-077 acme-labs che-code contribution; CDE URL /user-{guid}/acme-labs/)
-Last updated: 2026-12-03 (ADR-077 MR links → dashboard IDE deep-link; drop factory ?existing=)
-Last updated: 2026-12-03 (ADR-077 DevFile projects+checkoutFrom; seed rewrites GitLab origin)
-Last updated: 2026-12-03 (ADR-077 pre-warmed acme-labs DevWorkspace + ?existing= MR links)
-Last updated: 2026-12-03 (reset-demo-repos also clears Tekton runs + Snow)
-Last updated: 2026-12-03 (syft OCI auth on push SBOM; intake platform owner in CM/reset helper)
-Last updated: 2026-12-02 (sdlc-opencode gitRef+tag → v2-main, no SHA pins; ADR-075)
-Last updated: 2026-12-02 (Acme appSeeds sourceRef → v2-main; ADR-074)
-Last updated: 2026-12-02 (wire-transfer org.json adapt-plan junction fixture; ADR-073)
-Last updated: 2026-12-02 (shipped gated adapt-plan + Dev Spaces on v8nml; E2E PASS on 2tj57; image sha-01d62ed)
-Last updated: 2026-12-02 (AO/AAP removed from charts; helper renamed remediation-helper; Tekton-only)
-Last updated: 2026-12-02 (ADR-070 adapt-plan ephemeral Agent Sandbox)
-Last updated: 2026-11-24 (Tekton remediation control plane, tenant `6wprg`)
-Last updated: 2026-11-19 (Module 3 procedural restructure; Antora build verified, screenshots re-shot, live-tenant verification outstanding)
+Last updated: 2026-12-04 (ADR-090 Tekton SNOW lifecycle + apply completion + issue close)
 
 ## Where the pieces live
 
@@ -62,6 +24,14 @@ Last updated: 2026-11-19 (Module 3 procedural restructure; Antora build verified
 | PR failure adapt-plan (plan issue → `/approve-plan` on issue → push onto Renovate MR; Dev Spaces on re-fail) | OpenSpec [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/) · [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction) · [ADR-082](ADR.md#adr-082--one-mr-adapt-plan-approve-on-issue) · [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure) · E2E `qa-automation/test-adapt-plan-flow.sh` · agent/runner in `rhpds/lw-sdlc-opencode` |
 
 ## Recently done
+
+- **Remediation lifecycle gaps (4 Dec, ADR-090).** Tekton `cicd-eda-bridge`
+  redeployed for SNOW comments/Resolved + plan-issue close on MR merge;
+  intake writes `lightwell-snow-map`; apply runner posts Adaptation Complete;
+  `verify-remediation-kickoff.sh` for benefits Nexus+TPA. OpenSpec
+  `openspec/changes/remediation-lifecycle-gaps/`. Rebuild `sdlc-opencode`
+  (script in `lw-sdlc-opencode`) + sync tenant chart for bridge Deployment.
+  → [ADR-090](ADR.md#adr-090--tekton-lifecycle-snow-close-out-apply-completion-note-plan-issue-close)
 
 - **Showroom kickoff for adapt-plan junction (4 Dec, ADR-087).**
   `publish-remediation.sh adapt-plan` alias + hard-stop jar mirrored under
@@ -758,6 +728,12 @@ Orchestrator → MR Verifier, ~90s from trigger to MR.
   → [ADR-017](ADR.md#adr-017--keyless-signing-via-tas--tekton-chains)
 
 ## Next up
+
+00al. **Roll ADR-090 live on all v8nml tenants.** Sync `lightwell-tenant-*`
+   (bridge Deployment), rebuild/push `sdlc-opencode:v2-main`, prove benefits
+   publish→MR, SNOW Resolved after Healthy, Adaptation Complete note, issue
+   close. OpenSpec tasks still open for full QA assertions.
+   → [ADR-090](ADR.md#adr-090--tekton-lifecycle-snow-close-out-apply-completion-note-plan-issue-close)
 
 00ak. **Apply push must target Renovate `source_branch` (not `mr-${IID}`).**
    On !26/#12 the agent committed + `git push origin HEAD` while checked out

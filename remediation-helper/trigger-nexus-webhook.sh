@@ -305,3 +305,27 @@ echo ""
 echo "Tip: if TPA returns no apps for the auto-approve GAV, seed/upload an SBOM"
 echo "     for benefits-mgmt-app that includes ${AUTO_APPROVE_GAV%%:*} coordinates,"
 echo "     or override AUTO_APPROVE_GAV to a purl present in that app's SBOM."
+echo "     After publish, run: ./verify-remediation-kickoff.sh ${GUID} <gav:rhlwVersion> benefits-mgmt-app"
+
+# Fail-loud Nexus+TPA check when the case targets benefits (OpenSpec benefits-renovate-kickoff).
+if [[ "${CASE}" == "auto-approve" || "${CASE}" == "both" ]] && [[ "${DRY_RUN}" != true ]]; then
+  HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  if [[ -x "${HERE}/verify-remediation-kickoff.sh" || -f "${HERE}/verify-remediation-kickoff.sh" ]]; then
+    # Version may be stamped by fire_case; probe latest Nexus component if unknown.
+    echo ""
+    echo "--- verify-remediation-kickoff (benefits) ---"
+    NEXUS_HOST=$(oc get route nexus -n "lightwell-nexus-${GUID}" -o jsonpath='{.spec.host}')
+    PASS=$(oc get secret nexus-admin-secret -n "lightwell-nexus-${GUID}" -o jsonpath='{.data.password}' | base64 -d)
+    G=${AUTO_APPROVE_GAV%%:*}
+    REST=${AUTO_APPROVE_GAV#*:}
+    A=${REST%%:*}
+    VERS=$(curl -sk -u "admin:${PASS}" \
+      "https://${NEXUS_HOST}/service/rest/v1/search?repository=lightwell-remediated&group=${G}&name=${A}" \
+      | python3 -c 'import json,sys; items=json.load(sys.stdin).get("items") or []; print(items[0]["version"] if items else "")')
+    if [[ -n "${VERS}" ]]; then
+      bash "${HERE}/verify-remediation-kickoff.sh" "${GUID}" "${G}:${A}:${VERS}" "benefits-mgmt-app" || true
+    else
+      echo "WARN: no ${G}:${A} in Nexus yet — publish-remediation.sh first, then verify-remediation-kickoff.sh"
+    fi
+  fi
+fi

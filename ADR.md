@@ -8,7 +8,7 @@ same change.
 - **HANDOFF.md** — short operational list (what’s done / next / gotchas).
 - **ADR.md** — why we chose it (context, decision, consequences).
 
-Last synced with HANDOFF: 2026-12-04 (ADR-087 Showroom adapt-plan publish)
+Last synced with HANDOFF: 2026-12-04 (ADR-090 Tekton SNOW lifecycle + apply completion)
 
 ---
 
@@ -881,6 +881,16 @@ Copy and fill for each new decision:
 | **Decision** | Install `openjdk17-jdk` + `maven` in `lw-sdlc-opencode/container/Dockerfile` (`JAVA_HOME=/usr/lib/jvm/default-jvm`, local repo under `/tmp/.m2`). Ephemeral adapt-plan Sandboxes get `MAVEN_MIRROR_URL=http://nexus.lightwell-nexus-{guid}.svc:8081/repository/maven-public` and 3Gi limit so apply can resolve `.rhlw` artifacts the same way PaC does. |
 | **Consequences** | Image grows (~200MB+). Apply Sandboxes need cluster DNS to tenant Nexus. Extends ADR-079 / ADR-013. |
 | **Status** | Done |
+
+## ADR-090 — Tekton lifecycle: SNOW close-out, apply completion note, plan-issue close
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-04 |
+| **Title** | Replace AO SNOW lifecycle; runner-owned Adaptation Complete; close plan issues on MR merge |
+| **Context** | After AO/AAP unwiring, intake still opened SNOW parent/child tickets but nothing commented or Resolved them (`cicd-eda-bridge` ConfigMaps remained without Deployments gated on `drive=ao`). `/approve-plan` apply could Succeed without the “Adaptation Complete” issue note (agent-best-effort; idle-exit skip). Merged Renovate MRs left `lightwell-adapt-plan` issues open. Benefits green-path kicks often looked “triggered” while Nexus/TPA/Renovate hops were missing. |
+| **Decision** | (1) Re-enable `cicd-eda-bridge` for `drive=tekton`: poll PaC push PipelineRuns, Argo Healthy, and GitLab merged MRs; comment/resolve snow-mock using intake’s `lightwell-snow-map` ConfigMap; close matching plan issues by `lightwell-adapt:…` marker. EDA POSTs off by default. (2) `adapt-plan-autonomous.sh` always posts Adaptation Complete (+ MR pointer) after verified apply/tweak push. (3) `verify-remediation-kickoff.sh` fails loud when Nexus jar or TPA blast for the expected app is missing. (4) Intake writes/updates `lightwell-snow-map` and WARNs on zero RenovateJobs. |
+| **Consequences** | Chart must sync Deployments for the bridge; rebuild `sdlc-opencode` for completion notes. Supersedes operational dependence on ADR-036–049 AO lifecycle canvases for SNOW (docs remain historical). OpenSpec: `openspec/changes/remediation-lifecycle-gaps/`. |
 
 ## ADR-089 — adapt-plan issue carries OpenVEX
 

@@ -409,6 +409,61 @@ def kube_apply_renovate_job(manifest: dict) -> None:
         raise RuntimeError(f"RenovateJob apply failed: HTTP {applied} {detail}")
 
 
+def kube_write_snow_map(
+    *,
+    namespace: str,
+    guid: str,
+    gav: str,
+    parent: str,
+    children: dict[str, str],
+) -> None:
+    """Persist parent/child INC numbers for the lifecycle bridge (ADR-090)."""
+    base = os.environ.get("KUBERNETES_API", "https://kubernetes.default.svc")
+    name = "lightwell-snow-map"
+    url = f"{base}/api/v1/namespaces/{namespace}/configmaps/{name}"
+    status, existing = _kube("GET", url)
+    payload: dict = {
+        "guid": guid,
+        "parent": parent,
+        "children": children,
+        "gav": gav,
+        "gavs": {},
+    }
+    if status == 200:
+        try:
+            prev = json.loads(
+                (json.loads(existing).get("data") or {}).get("map.json") or "{}"
+            )
+            if isinstance(prev, dict):
+                gavs = prev.get("gavs") if isinstance(prev.get("gavs"), dict) else {}
+                payload["gavs"] = dict(gavs)
+        except (json.JSONDecodeError, TypeError, AttributeError):
+            pass
+    payload["gavs"][gav] = {"parent": parent, "children": children}
+    body = {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+            "name": name,
+            "namespace": namespace,
+            "labels": {"app.kubernetes.io/name": "lightwell-snow-map"},
+        },
+        "data": {"map.json": json.dumps(payload, separators=(",", ":"))},
+    }
+    if status == 200:
+        body["metadata"]["resourceVersion"] = json.loads(existing)["metadata"][
+            "resourceVersion"
+        ]
+        applied, detail = _kube("PUT", url, body)
+    else:
+        applied, detail = _kube(
+            "POST", f"{base}/api/v1/namespaces/{namespace}/configmaps", body
+        )
+    if applied not in (200, 201):
+        raise RuntimeError(f"snow-map ConfigMap apply failed: HTTP {applied} {detail}")
+    print(f"snow-map {namespace}/{name} parent={parent} children={children}")
+
+
 @dataclass
 class IntakeResult:
     ok: bool
@@ -533,6 +588,24 @@ def main() -> None:
     for job in result.jobs:
         kube_apply_renovate_job(job)
         print(f"RenovateJob {job['metadata']['namespace']}/{job['metadata']['name']}")
+    if result.ok and result.parent:
+        try:
+            kube_write_snow_map(
+                namespace=f"build-{guid}",
+                guid=guid,
+                gav=f"{group}:{artifact}:{version}",
+                parent=result.parent,
+                children=result.children,
+            )
+        except Exception as exc:  # noqa: BLE001 — map is best-effort for lifecycle
+            print(f"WARN: snow-map write failed: {exc}", file=sys.stderr)
+    if result.ok and not result.jobs:
+        print(
+            "WARN: intake Succeeded with zero RenovateJobs — "
+            "check TPA blast radius / .lightwell/policy.json "
+            "(platform hits should create lw-<app> jobs)",
+            file=sys.stderr,
+        )
     print(result.comment)
     if not result.ok:
         print(result.error, file=sys.stderr)

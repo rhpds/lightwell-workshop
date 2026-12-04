@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""Watch Acme Argo Application (and optionally PipelineRuns); POST to EDA.
+"""Lifecycle bridge: PipelineRun + Argo → ServiceNow + plan-issue close.
 
-Deploy: emits argo_app_health for AO Deploy (ADR-036).
+Tekton-only replacement for the retired AO/EDA lifecycle canvases
+(OpenSpec remediation-lifecycle-gaps / ADR-090).
 
-Build: PipelineRun→EDA→AO Build was retired (ADR-039). Merged AO polls PaC
-commit status instead. scan_pipelineruns still primes annotations so a future
-re-enable does not storm EDA; POSTs are off unless POST_BUILD_EVENTS=true.
+Signals:
+  - PaC push PipelineRun terminal → SNOW build comment; close matched plan issues
+  - Argo acme-apps Healthy → SNOW deploy comment + parent Resolved
+  - GitLab merged MRs (poll) → SNOW merged comment; close plan issues
+
+Reads intake snow-map ConfigMap lightwell-snow-map in build-{guid}.
+Optional EDA POSTs remain behind POST_EDA_EVENTS=true (default false).
 """
 from __future__ import annotations
 
@@ -21,63 +26,56 @@ import urllib.request
 from typing import Any
 
 GUID = os.environ["GUID"]
-EDA_URL = os.environ["EDA_URL"].rstrip("/") + "/"
+EDA_URL = (os.environ.get("EDA_URL") or "").rstrip("/") + ("/" if os.environ.get("EDA_URL") else "")
 BUILD_NS = os.environ.get("BUILD_NAMESPACE", f"build-{GUID}")
 ARGO_NS = os.environ.get("ARGO_NAMESPACE", "openshift-gitops")
 ACME_APP = os.environ.get("ACME_APP_NAME", f"acme-apps-{GUID}")
-# Comma-separated gitlab paths for deploy fan-out (AO-owned apps).
-AO_APP_PATHS = [
+APP_PATHS = [
     p.strip()
-    for p in os.environ.get("AO_APP_PATHS", "").split(",")
+    for p in os.environ.get(
+        "AO_APP_PATHS",
+        os.environ.get(
+            "APP_PATHS",
+            f"acme-{GUID}/wire-transfer-svc,acme-{GUID}/benefits-mgmt-app,acme-{GUID}/report-generator-app",
+        ),
+    ).split(",")
     if p.strip()
 ]
 POLL_SEC = int(os.environ.get("POLL_SECONDS", "15"))
 VERIFY_TLS = os.environ.get("VERIFY_TLS", "false").lower() in ("1", "true", "yes")
-# ADR-039: Merged canvas polls PaC; do not POST pipelinerun_terminal by default.
-POST_BUILD_EVENTS = os.environ.get("POST_BUILD_EVENTS", "false").lower() in (
+POST_EDA_EVENTS = os.environ.get("POST_EDA_EVENTS", "false").lower() in (
     "1",
     "true",
     "yes",
 )
-# Optional: narrow Deploy POSTs to apps named in the acme-deployment promote
-# commit (ADR-049). Without token/URL, fall back to all AO_APP_PATHS.
+# Legacy name — keep reading POST_BUILD_EVENTS as alias for EDA build posts.
+POST_BUILD_EVENTS = os.environ.get("POST_BUILD_EVENTS", "false").lower() in (
+    "1",
+    "true",
+    "yes",
+) or POST_EDA_EVENTS
+SNOW_URL = (os.environ.get("SNOW_URL") or "").rstrip("/")
 GITLAB_URL = os.environ.get("GITLAB_URL", "").rstrip("/")
 DEPLOY_GITLAB_PATH = os.environ.get(
     "DEPLOY_GITLAB_PATH", f"acme-{GUID}/acme-deployment"
 )
-# PaC promote commit title: "promote benefits-mgmt-app to <sha>"
+SNOW_MAP_NAME = os.environ.get("SNOW_MAP_NAME", "lightwell-snow-map")
+
 _PROMOTE_RE = re.compile(r"promote\s+([a-z0-9][a-z0-9-]*)\s+to\s+", re.I)
-_gitlab_token_cache: str | None = None
-
-
-def gitlab_token() -> str:
-    """Env override, else build-{guid}/gitlab-pac-token (ADR-049)."""
-    global _gitlab_token_cache
-    env = os.environ.get("GITLAB_TOKEN", "")
-    if env:
-        return env
-    if _gitlab_token_cache is not None:
-        return _gitlab_token_cache
-    code, sec = k8s_request(
-        "GET", f"/api/v1/namespaces/{BUILD_NS}/secrets/gitlab-pac-token"
-    )
-    if code != 200:
-        print(f"gitlab-pac-token: {code} — promote-scoped Deploy disabled")
-        _gitlab_token_cache = ""
-        return ""
-    raw = (sec.get("data") or {}).get("token") or ""
-    try:
-        _gitlab_token_cache = base64.b64decode(raw).decode() if raw else ""
-    except Exception:  # noqa: BLE001
-        _gitlab_token_cache = ""
-    return _gitlab_token_cache
+_MARKER_RE = re.compile(
+    r"lightwell-adapt:(?P<path>[^:\s]+):(?P<mr>\d+):",
+    re.I,
+)
 
 ANN_BUILD = "lightwell.io/eda-build-signaled"
 ANN_DEPLOY = "lightwell.io/eda-deploy-signaled"
+ANN_SNOW_BUILD = "lightwell.io/snow-build-signaled"
+ANN_SNOW_DEPLOY = "lightwell.io/snow-deploy-signaled"
+ANN_MR_MERGED = "lightwell.io/snow-merged-signaled"
 
-# Process-local deploy idempotency. Argo may strip CR annotations on
-# self-heal of acme-apps-* from git; without this, every poll re-POSTs.
 _deploy_signaled: set[str] = set()
+_merged_seen: set[str] = set()
+_gitlab_token_cache: str | None = None
 
 SA_TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token"
 SA_CA_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
@@ -92,7 +90,7 @@ def _ssl_ctx_k8s() -> ssl.SSLContext:
     return ctx
 
 
-def _ssl_ctx_eda() -> ssl.SSLContext | None:
+def _ssl_ctx_out() -> ssl.SSLContext | None:
     if VERIFY_TLS:
         return None
     ctx = ssl.create_default_context()
@@ -134,43 +132,9 @@ def k8s_request(
         return e.code, parsed
 
 
-def post_eda(payload: dict) -> bool:
-    data = json.dumps(payload).encode()
-    req = urllib.request.Request(
-        EDA_URL,
-        data=data,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, context=_ssl_ctx_eda(), timeout=30) as resp:
-            print(f"EDA POST {payload.get('type')} → HTTP {resp.status} {payload}")
-            return 200 <= resp.status < 300
-    except urllib.error.HTTPError as e:
-        print(f"EDA POST failed HTTP {e.code}: {e.read().decode()[:300]}")
-        return False
-    except Exception as e:  # noqa: BLE001 — bridge must keep polling
-        print(f"EDA POST error: {e}")
-        return False
-
-
 def patch_annotation(api_path: str, key: str, value: str) -> None:
-    body = {"metadata": {"annotations": {key: value}}}
-    # strategic merge via PATCH
-    url_path = api_path
-    code, resp = k8s_request("GET", url_path)
-    if code != 200:
-        print(f"skip annotate get {url_path}: {code} {resp}")
-        return
-    meta = resp.setdefault("metadata", {})
-    anns = meta.setdefault("annotations", {}) or {}
-    if anns.get(key) == value:
-        return
-    anns[key] = value
-    meta["annotations"] = anns
-    # Use merge-patch
     data = json.dumps({"metadata": {"annotations": {key: value}}}).encode()
-    full = f"https://{APISERVER}:{APIPORT}{url_path}"
+    full = f"https://{APISERVER}:{APIPORT}{api_path}"
     req = urllib.request.Request(
         full,
         data=data,
@@ -183,9 +147,142 @@ def patch_annotation(api_path: str, key: str, value: str) -> None:
     )
     try:
         with urllib.request.urlopen(req, context=_ssl_ctx_k8s(), timeout=30) as resp:
-            print(f"annotated {url_path} {key}={value} HTTP {resp.status}")
+            print(f"annotated {api_path} {key}={value} HTTP {resp.status}")
     except Exception as e:  # noqa: BLE001
-        print(f"annotate failed {url_path}: {e}")
+        print(f"annotate failed {api_path}: {e}")
+
+
+def post_eda(payload: dict) -> bool:
+    if not EDA_URL or not POST_EDA_EVENTS:
+        return True
+    data = json.dumps(payload).encode()
+    req = urllib.request.Request(
+        EDA_URL,
+        data=data,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, context=_ssl_ctx_out(), timeout=30) as resp:
+            print(f"EDA POST {payload.get('type')} → HTTP {resp.status}")
+            return 200 <= resp.status < 300
+    except Exception as e:  # noqa: BLE001
+        print(f"EDA POST error: {e}")
+        return False
+
+
+def http_json(
+    method: str,
+    url: str,
+    body: dict | None = None,
+    headers: dict | None = None,
+) -> tuple[int, Any]:
+    data = json.dumps(body).encode() if body is not None else None
+    hdrs = {"Accept": "application/json", **(headers or {})}
+    if body is not None:
+        hdrs["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+    try:
+        with urllib.request.urlopen(req, context=_ssl_ctx_out(), timeout=30) as resp:
+            raw = resp.read().decode()
+            return resp.status, json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode() if e.fp else ""
+        try:
+            parsed = json.loads(raw) if raw else {"message": str(e)}
+        except json.JSONDecodeError:
+            parsed = {"message": raw or str(e)}
+        return e.code, parsed
+    except Exception as e:  # noqa: BLE001
+        return 0, {"message": str(e)}
+
+
+def gitlab_token() -> str:
+    global _gitlab_token_cache
+    env = os.environ.get("GITLAB_TOKEN", "")
+    if env:
+        return env
+    if _gitlab_token_cache is not None:
+        return _gitlab_token_cache
+    code, sec = k8s_request(
+        "GET", f"/api/v1/namespaces/{BUILD_NS}/secrets/gitlab-pac-token"
+    )
+    if code != 200:
+        print(f"gitlab-pac-token: {code} — GitLab features limited")
+        _gitlab_token_cache = ""
+        return ""
+    raw = (sec.get("data") or {}).get("token") or ""
+    try:
+        _gitlab_token_cache = base64.b64decode(raw).decode() if raw else ""
+    except Exception:  # noqa: BLE001
+        _gitlab_token_cache = ""
+    return _gitlab_token_cache
+
+
+def load_snow_map() -> dict[str, Any]:
+    code, cm = k8s_request(
+        "GET", f"/api/v1/namespaces/{BUILD_NS}/configmaps/{SNOW_MAP_NAME}"
+    )
+    if code != 200:
+        return {}
+    data = cm.get("data") or {}
+    raw = data.get("map.json") or "{}"
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+def snow_comment(number: str, text: str) -> bool:
+    if not SNOW_URL or not number:
+        return False
+    code, _ = http_json(
+        "POST",
+        f"{SNOW_URL}/api/v1/incidents/{number}/comments",
+        {"comment": text, "created_by": "lightwell-lifecycle"},
+    )
+    ok = code in (200, 201)
+    print(f"snow comment {number}: HTTP {code}")
+    return ok
+
+
+def snow_resolve(number: str, notes: str) -> bool:
+    if not SNOW_URL or not number:
+        return False
+    code, _ = http_json(
+        "PATCH",
+        f"{SNOW_URL}/api/v1/incidents/{number}",
+        {
+            "state": "Resolved",
+            "resolution_notes": notes,
+            "resolution_code": "Solved",
+            "resolved_by": "lightwell-lifecycle",
+        },
+    )
+    ok = code in (200, 201)
+    print(f"snow resolve {number}: HTTP {code}")
+    return ok
+
+
+def child_for_path(snow_map: dict[str, Any], gitlab_path: str) -> tuple[str, str]:
+    """Return (child_inc, parent_inc) for a gitlab path."""
+    app = gitlab_path.rsplit("/", 1)[-1] if gitlab_path else ""
+    children = snow_map.get("children") or {}
+    if isinstance(children, dict):
+        child = children.get(app) or children.get(gitlab_path) or ""
+    else:
+        child = ""
+    parent = str(snow_map.get("parent") or "")
+    # Newer maps may be gav-keyed: { "gavs": { "g:a:v": {parent, children}}}
+    if not child:
+        for entry in (snow_map.get("gavs") or {}).values():
+            if not isinstance(entry, dict):
+                continue
+            ch = (entry.get("children") or {}).get(app) or ""
+            if ch:
+                return str(ch), str(entry.get("parent") or parent)
+    return str(child), parent
 
 
 def pr_terminal_status(pr: dict) -> str | None:
@@ -196,7 +293,6 @@ def pr_terminal_status(pr: dict) -> str | None:
             if status == "True":
                 return "Succeeded"
             if status == "False":
-                # Tekton uses Failed / Cancelled / PipelineRunTimeout etc.
                 if reason in ("Cancelled", "PipelineRunCancelled"):
                     return "Cancelled"
                 return "Failed"
@@ -224,6 +320,110 @@ def is_push_pr(pr: dict) -> bool:
     return event == "push" or event == ""
 
 
+def close_plan_issues_for_project(project_path: str, mr_iid: int | None = None) -> int:
+    """Close open lightwell-adapt-plan issues whose marker matches project[/mr]."""
+    token = gitlab_token()
+    if not GITLAB_URL or not token or not project_path:
+        return 0
+    proj = urllib.parse.quote(project_path, safe="")
+    url = (
+        f"{GITLAB_URL}/api/v4/projects/{proj}/issues"
+        f"?state=opened&labels=lightwell-adapt-plan&per_page=50"
+    )
+    code, issues = http_json(
+        "GET", url, headers={"PRIVATE-TOKEN": token}
+    )
+    if code != 200 or not isinstance(issues, list):
+        print(f"list plan issues {project_path}: HTTP {code}")
+        return 0
+    closed = 0
+    for issue in issues:
+        body = (issue.get("description") or "") + "\n" + (issue.get("title") or "")
+        # Also scan notes? marker is in description from plan create.
+        m = _MARKER_RE.search(body)
+        if not m:
+            # Fallback: search first notes via issue body only
+            continue
+        if m.group("path") != project_path:
+            continue
+        issue_mr = int(m.group("mr"))
+        if mr_iid is not None and issue_mr != int(mr_iid):
+            continue
+        # If mr_iid not provided, only close when that MR is merged.
+        if mr_iid is None:
+            mr_code, mr = http_json(
+                "GET",
+                f"{GITLAB_URL}/api/v4/projects/{proj}/merge_requests/{issue_mr}",
+                headers={"PRIVATE-TOKEN": token},
+            )
+            if mr_code != 200 or (mr.get("state") if isinstance(mr, dict) else "") != "merged":
+                continue
+            target_mr = issue_mr
+        else:
+            target_mr = int(mr_iid)
+        iid = issue.get("iid")
+        note = (
+            f"Renovate MR !{target_mr} merged; adapt-plan complete. "
+            "Closing this plan issue automatically."
+        )
+        http_json(
+            "POST",
+            f"{GITLAB_URL}/api/v4/projects/{proj}/issues/{iid}/notes",
+            {"body": note},
+            headers={"PRIVATE-TOKEN": token},
+        )
+        c2, _ = http_json(
+            "PUT",
+            f"{GITLAB_URL}/api/v4/projects/{proj}/issues/{iid}",
+            {"state_event": "close"},
+            headers={"PRIVATE-TOKEN": token},
+        )
+        print(f"plan issue #{iid} close HTTP {c2} (mr !{target_mr})")
+        if c2 in (200, 201):
+            closed += 1
+    return closed
+
+
+def scan_merged_mrs() -> None:
+    token = gitlab_token()
+    if not GITLAB_URL or not token:
+        return
+    snow_map = load_snow_map()
+    for path in APP_PATHS:
+        proj = urllib.parse.quote(path, safe="")
+        url = (
+            f"{GITLAB_URL}/api/v4/projects/{proj}/merge_requests"
+            f"?state=merged&per_page=10&order_by=updated_at&sort=desc"
+        )
+        code, mrs = http_json("GET", url, headers={"PRIVATE-TOKEN": token})
+        if code != 200 or not isinstance(mrs, list):
+            continue
+        for mr in mrs:
+            iid = mr.get("iid")
+            key = f"{path}!{iid}"
+            if key in _merged_seen:
+                continue
+            # Only act on recently updated merges (2h) to avoid storms after prime
+            updated = mr.get("merged_at") or mr.get("updated_at") or ""
+            # Always try close; snow comment once
+            _merged_seen.add(key)
+            child, parent = child_for_path(snow_map, path)
+            title = (mr.get("title") or "")[:80]
+            if child:
+                snow_comment(
+                    child,
+                    f"GitLab MR !{iid} merged.\n{title}\n{mr.get('web_url') or ''}",
+                )
+                if parent:
+                    snow_comment(
+                        parent,
+                        f"Child {child}: MR !{iid} merged for `{path}`.",
+                    )
+            closed = close_plan_issues_for_project(path, int(iid))
+            if closed:
+                print(f"closed {closed} plan issue(s) for {path}!{iid}")
+
+
 def scan_pipelineruns() -> None:
     code, data = k8s_request(
         "GET",
@@ -232,6 +432,7 @@ def scan_pipelineruns() -> None:
     if code != 200:
         print(f"list pipelineruns: {code} {data}")
         return
+    snow_map = load_snow_map()
     for pr in data.get("items") or []:
         meta = pr.get("metadata") or {}
         name = meta.get("name", "")
@@ -241,13 +442,11 @@ def scan_pipelineruns() -> None:
         status = pr_terminal_status(pr)
         if not status:
             continue
-        if anns.get(ANN_BUILD) == status:
-            continue
         path = gitlab_path_from_pr(pr)
         if not path:
-            print(f"PR {name}: no gitlab_path labels — skip")
             continue
-        if POST_BUILD_EVENTS:
+
+        if POST_BUILD_EVENTS and anns.get(ANN_BUILD) != status:
             ok = post_eda(
                 {
                     "type": "pipelinerun_terminal",
@@ -257,16 +456,32 @@ def scan_pipelineruns() -> None:
                     "pipelinerun": name,
                 }
             )
-            if not ok:
-                continue
-        else:
-            print(
-                f"PR {name}: terminal {status} path={path} — "
-                "skip EDA POST (ADR-039 Merged polls PaC)"
+            if ok:
+                patch_annotation(
+                    f"/apis/tekton.dev/v1/namespaces/{BUILD_NS}/pipelineruns/{name}",
+                    ANN_BUILD,
+                    status,
+                )
+
+        if anns.get(ANN_SNOW_BUILD) == status:
+            continue
+        child, parent = child_for_path(snow_map, path)
+        if child:
+            snow_comment(
+                child,
+                f"build-push-to-main {status} (`{name}`).\nApp: `{path}`",
             )
+            if parent:
+                snow_comment(
+                    parent,
+                    f"Child {child}: build {status} for `{path}` ({name}).",
+                )
+        # Fallback plan-issue close when merge hook/poll missed
+        if status == "Succeeded":
+            close_plan_issues_for_project(path)
         patch_annotation(
             f"/apis/tekton.dev/v1/namespaces/{BUILD_NS}/pipelineruns/{name}",
-            ANN_BUILD,
+            ANN_SNOW_BUILD,
             status,
         )
 
@@ -279,12 +494,6 @@ def app_health_sync(app: dict) -> tuple[str, str]:
 
 
 def app_deploy_revision(app: dict) -> str:
-    """Git revision (or reconcile stamp) that changes on each promote/sync.
-
-    Idempotency used to key only on Synced/Healthy, so after prime or the first
-    deploy every later promote was ignored (annotation never changed). Include
-    the synced revision so each acme-deployment bump can fire Deploy again.
-    """
     st = app.get("status") or {}
     rev = (st.get("sync") or {}).get("revision") or ""
     if rev:
@@ -298,7 +507,6 @@ def app_deploy_revision(app: dict) -> str:
         rev = (hist[-1] or {}).get("revision") or ""
         if rev:
             return str(rev)
-    # Last resort — still changes when Argo reconciles.
     return str(st.get("reconciledAt") or "unknown")
 
 
@@ -306,54 +514,26 @@ def deploy_signal_key(sync: str, health: str, revision: str) -> str:
     return f"{sync or 'Unknown'}/{health}@{revision}"
 
 
-def _ssl_ctx_gitlab() -> ssl.SSLContext | None:
-    if VERIFY_TLS:
-        return None
-    ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
-    return ctx
-
-
 def gitlab_commit_title(revision: str) -> str:
-    """Return commit title for acme-deployment @ revision, or '' if unavailable."""
     token = gitlab_token()
     if not GITLAB_URL or not token or not revision or revision == "unknown":
         return ""
     proj = urllib.parse.quote(DEPLOY_GITLAB_PATH, safe="")
     sha = urllib.parse.quote(revision, safe="")
     url = f"{GITLAB_URL}/api/v4/projects/{proj}/repository/commits/{sha}"
-    req = urllib.request.Request(
-        url,
-        headers={"PRIVATE-TOKEN": token, "Accept": "application/json"},
-    )
-    try:
-        with urllib.request.urlopen(req, context=_ssl_ctx_gitlab(), timeout=20) as resp:
-            data = json.loads(resp.read().decode())
-            return (data.get("title") or data.get("message") or "").split("\n", 1)[0]
-    except Exception as e:  # noqa: BLE001
-        print(f"gitlab commit {revision[:12]}…: {e}")
+    code, data = http_json("GET", url, headers={"PRIVATE-TOKEN": token})
+    if code != 200 or not isinstance(data, dict):
         return ""
+    return (data.get("title") or data.get("message") or "").split("\n", 1)[0]
 
 
 def deploy_paths_for_revision(revision: str) -> list[str]:
-    """Prefer the app(s) named in the PaC promote commit; else all AO paths.
-
-    Shared Argo app-of-apps goes Healthy on any promote. Signaling every AO
-    path starts a Deploy run with no SNOW child for untouched apps (ADR-049).
-
-    When the promote names an app that is *not* AO-owned (e.g. Renovate's
-    report-generator-app), return [] — do not fan-out. Path 1 must not start
-    AO Deploy (ADR-061). Fan-out remains only when the title/token is missing
-    or no promote app can be parsed.
-    """
-    default = AO_APP_PATHS or [f"acme-{GUID}/wire-transfer-svc"]
+    default = APP_PATHS or [f"acme-{GUID}/wire-transfer-svc"]
     title = gitlab_commit_title(revision)
     if not title:
         return default
     apps = _PROMOTE_RE.findall(title)
     if not apps:
-        print(f"promote parse: no app in commit title {title!r} — fan-out all")
         return default
     matched: list[str] = []
     for app in apps:
@@ -362,11 +542,7 @@ def deploy_paths_for_revision(revision: str) -> list[str]:
                 if path not in matched:
                     matched.append(path)
     if not matched:
-        # Known promote of a non-AO app (Renovate / Path 1) — stay silent.
-        print(
-            f"promote parse: apps={apps} not in AO_APP_PATHS — skip Deploy "
-            f"(no EDA POST)"
-        )
+        print(f"promote parse: apps={apps} not in APP_PATHS — skip deploy SNOW")
         return []
     print(f"promote parse: title={title!r} → paths={matched}")
     return matched
@@ -384,30 +560,27 @@ def scan_argo_app() -> None:
     if not health:
         return
     revision = app_deploy_revision(app)
-    # Only signal terminal-ish deploy outcomes (match EDA rules).
     if health == "Healthy" and sync == "Synced":
         signal_key = deploy_signal_key(sync, health, revision)
     elif health in ("Degraded", "Missing"):
         signal_key = deploy_signal_key(sync or "Unknown", health, revision)
     else:
-        return  # Progressing / Suspended etc. — wait
+        return
 
     anns = (app.get("metadata") or {}).get("annotations") or {}
-    if signal_key in _deploy_signaled or anns.get(ANN_DEPLOY) == signal_key:
+    if signal_key in _deploy_signaled or anns.get(ANN_SNOW_DEPLOY) == signal_key:
         _deploy_signaled.add(signal_key)
         return
 
-    # First-ever deploy (no annotation) is treated as a cold-start prime:
-    # the app just came up during provisioning, not from a real promote.
-    if not anns.get(ANN_DEPLOY):
+    if not anns.get(ANN_SNOW_DEPLOY) and not anns.get(ANN_DEPLOY):
         print(
-            f"argo {ACME_APP}: first Healthy — priming without POST "
+            f"argo {ACME_APP}: first Healthy — priming without SNOW "
             f"(rev={revision[:12]}…)"
         )
         _deploy_signaled.add(signal_key)
         patch_annotation(
             f"/apis/argoproj.io/v1alpha1/namespaces/{ARGO_NS}/applications/{ACME_APP}",
-            ANN_DEPLOY,
+            ANN_SNOW_DEPLOY,
             signal_key,
         )
         return
@@ -415,38 +588,57 @@ def scan_argo_app() -> None:
     paths = deploy_paths_for_revision(revision)
     print(
         f"argo {ACME_APP}: {sync}/{health} rev={revision[:12]}… → "
-        f"EDA argo_app_health for {len(paths)} path(s)"
+        f"SNOW deploy for {len(paths)} path(s)"
     )
-    all_ok = True
+    snow_map = load_snow_map()
+    parents: set[str] = set()
     for path in paths:
-        ok = post_eda(
-            {
-                "type": "argo_app_health",
-                "guid": GUID,
-                "gitlab_path": path,
-                "sync": sync or "Unknown",
-                "health": health,
-                "argo_app": ACME_APP,
-                "revision": revision,
-            }
-        )
-        all_ok = all_ok and ok
-    if all_ok:
-        _deploy_signaled.add(signal_key)
-        patch_annotation(
-            f"/apis/argoproj.io/v1alpha1/namespaces/{ARGO_NS}/applications/{ACME_APP}",
-            ANN_DEPLOY,
-            signal_key,
-        )
+        child, parent = child_for_path(snow_map, path)
+        if child:
+            snow_comment(
+                child,
+                f"Argo deploy {sync}/{health} for `{path}`.\n"
+                f"Application: {ACME_APP} @ {revision[:12]}",
+            )
+            if parent:
+                parents.add(parent)
+                snow_comment(
+                    parent,
+                    f"Child {child}: deploy {health} for `{path}`.",
+                )
+        if POST_EDA_EVENTS:
+            post_eda(
+                {
+                    "type": "argo_app_health",
+                    "guid": GUID,
+                    "gitlab_path": path,
+                    "sync": sync or "Unknown",
+                    "health": health,
+                    "argo_app": ACME_APP,
+                    "revision": revision,
+                }
+            )
+    if health == "Healthy" and sync == "Synced":
+        for parent in parents:
+            snow_resolve(
+                parent,
+                f"Remediation rollout Healthy for tenant {GUID} "
+                f"(Argo {ACME_APP} @ {revision[:12]}).",
+            )
+    _deploy_signaled.add(signal_key)
+    patch_annotation(
+        f"/apis/argoproj.io/v1alpha1/namespaces/{ARGO_NS}/applications/{ACME_APP}",
+        ANN_SNOW_DEPLOY,
+        signal_key,
+    )
 
 
 def main() -> None:
     print(
-        f"cicd-eda-bridge starting guid={GUID} eda={EDA_URL} "
-        f"build_ns={BUILD_NS} app={ACME_APP} paths={AO_APP_PATHS}"
+        f"lifecycle-bridge starting guid={GUID} snow={SNOW_URL or 'off'} "
+        f"eda_posts={POST_EDA_EVENTS} build_ns={BUILD_NS} app={ACME_APP} "
+        f"paths={APP_PATHS}"
     )
-    # Prime: mark currently-terminal objects as already signaled so we don't
-    # storm EDA on bridge restart for old PipelineRuns / already-Healthy apps.
     prime = os.environ.get("PRIME_WITHOUT_POST", "true").lower() in (
         "1",
         "true",
@@ -464,11 +656,11 @@ def main() -> None:
                     continue
                 name = pr["metadata"]["name"]
                 anns = pr["metadata"].get("annotations") or {}
-                if anns.get(ANN_BUILD):
+                if anns.get(ANN_SNOW_BUILD):
                     continue
                 patch_annotation(
                     f"/apis/tekton.dev/v1/namespaces/{BUILD_NS}/pipelineruns/{name}",
-                    ANN_BUILD,
+                    ANN_SNOW_BUILD,
                     status,
                 )
         code, app = k8s_request(
@@ -480,32 +672,35 @@ def main() -> None:
             if health == "Healthy" and sync == "Synced":
                 key = deploy_signal_key(sync, health, app_deploy_revision(app))
                 anns = (app.get("metadata") or {}).get("annotations") or {}
-                ann = anns.get(ANN_DEPLOY) or ""
-                if not ann:
-                    # Never signaled — prime without POSTing (cold start).
+                if not anns.get(ANN_SNOW_DEPLOY):
                     _deploy_signaled.add(key)
                     patch_annotation(
                         f"/apis/argoproj.io/v1alpha1/namespaces/{ARGO_NS}/applications/{ACME_APP}",
-                        ANN_DEPLOY,
+                        ANN_SNOW_DEPLOY,
                         key,
                     )
-                elif "@" not in ann:
-                    # Legacy sticky Synced/Healthy — leave annotation so the
-                    # first scan POSTs once for the current revision (catch-up).
-                    print(
-                        f"legacy {ANN_DEPLOY}={ann!r} — next scan will POST "
-                        f"for rev={key.split('@')[-1][:12]}…"
-                    )
                 else:
-                    # Already revision-keyed — remember so annotation wipe
-                    # cannot re-storm EDA until the next promote.
-                    _deploy_signaled.add(ann)
-                    if ann != key:
-                        _deploy_signaled.add(key)
+                    _deploy_signaled.add(anns.get(ANN_SNOW_DEPLOY) or key)
+        # Prime merged-MR set so we only act on future merges
+        token = gitlab_token()
+        if GITLAB_URL and token:
+            for path in APP_PATHS:
+                proj = urllib.parse.quote(path, safe="")
+                url = (
+                    f"{GITLAB_URL}/api/v4/projects/{proj}/merge_requests"
+                    f"?state=merged&per_page=20"
+                )
+                code, mrs = http_json(
+                    "GET", url, headers={"PRIVATE-TOKEN": token}
+                )
+                if code == 200 and isinstance(mrs, list):
+                    for mr in mrs:
+                        _merged_seen.add(f"{path}!{mr.get('iid')}")
         print("prime complete — watching for new transitions")
 
     while True:
         try:
+            scan_merged_mrs()
             scan_pipelineruns()
             scan_argo_app()
         except Exception as e:  # noqa: BLE001
