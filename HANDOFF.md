@@ -738,12 +738,9 @@ Orchestrator → MR Verifier, ~90s from trigger to MR.
 
 ## Next up
 
-00ak. **~~Apply exits “Succeeded” with no MR commit~~ fix landed in SCM;
-   rebuild/push `sdlc-opencode:v2-main` then re-`/approve-plan` on #11.**
-   Root cause: porcelain “progress” from prep `.rgctl/` skipped the idle
-   nudge; LLM also exited after explore-only. `adapt-plan-autonomous.sh`
-   now keys progress on `PRE_APPLY_HEAD..HEAD`, excludes `.rgctl/`, nudges
-   when ahead=0, **exit 8** if still no commit (ADR-088).
+00ak. **~~Apply exits “Succeeded” with no MR commit~~ fixed + image rolled.**
+   `lw-sdlc-opencode` `61a002f` + binary build `sdlc-opencode-28` →
+   `:v2-main`. Re-`/approve-plan` on #11 to prove nudge/fail-or-commit.
    → [ADR-088](ADR.md#adr-088--apply-progress-is-mr-commits-not-worktree-dirt)
 
 00aj. **~~Rebuild `sdlc-opencode` + re-fire adapt-plan (ADR-086)~~ done.**

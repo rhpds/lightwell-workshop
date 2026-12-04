@@ -886,7 +886,7 @@ Copy and fill for each new decision:
 
 | Field | Value |
 |---|---|
-| **Status** | Accepted (SCM patched; image rebuild to roll out) |
+| **Status** | Accepted (SCM `61a002f` + `sdlc-opencode-28` → `:v2-main`) |
 | **Date** | 2026-12-04 |
 | **Title** | Idle nudge / apply success must key off Renovate MR commits |
 | **Context** | On 2tj57, `/approve-plan` for #11 ran `adapt-apply-7hllv` (MODE=apply, `mr_iid=25` hydrated). The LLM idled after exploratory reads with **no** edit/commit/push. The runner’s single “nudge if no progress” path uses `git status --porcelain`, but prep already ran `rgctl discover . --full`, which writes `.rgctl/` under the clone — porcelain is never empty, so the nudge is skipped and the PipelineRun still **Succeeded**. |
