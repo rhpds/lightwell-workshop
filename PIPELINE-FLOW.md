@@ -392,10 +392,13 @@ GUID=2tj57 ./publish-remediation.sh \
   "Apache Commons Text"
 
 # Red path / adapt-plan junction — wire-transfer-svc (ADR-073)
+# Suffix must be 0.0.rhlw-00003 (hard-stop GAV). Pass CVE explicitly —
+# TPA q=json matches jackson. Prefer the public hard-stop jar in Nexus.
 GUID=2tj57 ./publish-remediation.sh \
   org.json:json:20220320 \
-  rhlw-00003 \
-  "org.json CVE-2022-45688 nesting depth"
+  0.0.rhlw-00003 \
+  "org.json CVE-2022-45688 nesting depth" \
+  CVE-2022-45688
 ```
 
 Typical operator sequence:

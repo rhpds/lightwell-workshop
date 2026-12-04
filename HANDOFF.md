@@ -8,6 +8,7 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
+Last updated: 2026-12-04 (ADR-085 publish OSV: GHSA enrich + org.json sinks)
 Last updated: 2026-12-04 (adapt-plan: rgctl discover --full + Always pull)
 Last updated: 2026-12-04 (ADR-084 Renovate versioning allows BASE.0.0.rhlw)
 Last updated: 2026-12-04 (ADR-083 remIQ deep-look: TPA OSV + rgctl on plan)
@@ -48,6 +49,14 @@ Last updated: 2026-11-19 (Module 3 procedural restructure; Antora build verified
 | PR failure adapt-plan (plan issue → `/approve-plan` on issue → push onto Renovate MR; Dev Spaces on re-fail) | OpenSpec [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/) · [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction) · [ADR-082](ADR.md#adr-082--one-mr-adapt-plan-approve-on-issue) · [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure) · E2E `qa-automation/test-adapt-plan-flow.sh` · agent/runner in `rhpds/lw-sdlc-opencode` |
 
 ## Recently done
+
+- **publish OSV enrichment + org.json sinks (4 Dec, ADR-085).**
+  `publish-remediation.sh` / `build-osv-advisory.py` pull GHSA severity,
+  aliases, and refs from `api.osv.dev`; `org.json:json` advisories include
+  curated `JSONML`/`XML` `affected_methods` for rgctl taint. Re-publish the
+  junction GAV on the live tenant, then re-run adapt-plan so TPA serves the
+  enriched doc.
+  → [ADR-085](ADR.md#adr-085--publish-remediation-osv-enrichment--demo-sinks)
 
 - **adapt-plan `rgctl discover --full` (4 Dec, ADR-083).** Plan/apply run
   `rgctl discover . --full` (CFG/Universe/taint/semantic). Sandbox

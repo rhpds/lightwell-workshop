@@ -8,7 +8,8 @@ part of this path.
 
 | Script | Purpose |
 |--------|---------|
-| [`publish-remediation.sh`](publish-remediation.sh) | Upload a `.rhlw` GAV to Nexus (fires `lightwell-intake`) |
+| [`publish-remediation.sh`](publish-remediation.sh) | Upload a `.rhlw` GAV to Nexus (fires `lightwell-intake`) and publish enriched OSV to TPA |
+| [`build-osv-advisory.py`](build-osv-advisory.py) | GHSA/OSV enrichment + curated sinks used by `publish-remediation.sh` (embedded copy for `curl\|bash`) |
 | [`reset-demo-repos.sh`](reset-demo-repos.sh) | Full demo reset: re-seed GitLab apps, clear RenovateJobs, wipe Tekton runs, restore Snow seed tickets |
 | [`trigger-nexus-webhook.sh`](trigger-nexus-webhook.sh) | **Testing only** — synthetic CREATED when Nexus→webhook wiring is broken |
 
@@ -33,8 +34,19 @@ Adapt-plan junction fixture ([ADR-073](../ADR.md#adr-073--wire-transfer-orgjson-
 ```bash
 GUID=<guid> ./publish-remediation.sh \
   org.json:json:20220320 \
-  rhlw-00003 \
-  "org.json CVE-2022-45688 nesting depth"
+  0.0.rhlw-00003 \
+  "org.json CVE-2022-45688 nesting depth" \
+  CVE-2022-45688
 ```
 
-(Public demo jar: `…/java/remediated/org/json/json/20220320.0.0.rhlw-00003/`.)
+Use suffix `0.0.rhlw-00003` (not `rhlw-00003`) so the GAV is
+`20220320.0.0.rhlw-00003`. Prefer the real hard-stop jar from the public
+demo repo when available — a restamped upstream jar stays green on
+`SwiftMessageParserIT`. Pass `CVE-2022-45688` explicitly: TPA `q=json`
+matches jackson CVEs.
+
+OSV advisories are enriched from `api.osv.dev` (real CVSS, GHSA aliases,
+references) and, for `org.json:json`, include curated
+`affected_methods` / `affected_classes` (`JSONML.toJSONArray`, …) so adapt-plan
+rgctl triage can resolve sinks. Re-publish the same GAV to refresh an existing
+`RHLW-*` advisory after a script upgrade ([ADR-085](../ADR.md#adr-085--publish-remediation-osv-enrichment--demo-sinks)).

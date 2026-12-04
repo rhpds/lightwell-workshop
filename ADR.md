@@ -904,6 +904,17 @@ Copy and fill for each new decision:
 | **Consequences** | Existing RenovateJobs need the inline config refreshed (re-intake or patch). Without `lightwell-remediated` `maven-metadata.xml`, Maven lookups still miss the version — rebuild metadata after deletes. |
 | **Relates** | [ADR-073](#adr-073--wire-transfer-orgjson-adapt-plan-junction-fixture) |
 
+## ADR-085 — publish-remediation OSV enrichment + demo sinks
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-04 |
+| **Title** | Tenant OSV from `publish-remediation.sh` must carry real severity and demo sink symbols |
+| **Context** | Adapt-plan deep-look ([ADR-083](#adr-083--remiq-deep-look-on-adapt-plan-tpa-osv--rgctl)) fetches the Lightwell advisory from TPA and runs `rgctl vuln triage` / taint. The heredoc OSV used a hardcoded `C:H/I:H/A:H` CVSS, a single marketing reference, and no `affected_methods` — so triage left `symbol_coverage` unspecified and taint had no sink. Public Lightwell / GHSA for CVE-2022-45688 also omit JVM methods; mirroring them alone cannot unblock reachability. |
+| **Decision** | (1) `build-osv-advisory.py` (sibling of `publish-remediation.sh`, embedded for `curl\|bash`) fetches CVE+GHSA from `api.osv.dev` and copies severity, aliases, references, and details into the RHLW document while keeping Lightwell `id`, `credits`, `database_specific.lightwell`, and `fixed: *.rhlw-*`. (2) Curated sink catalog for demo GAVs — today `org.json:json` → `JSONML.toJSONArray` / `toJSONObject` / `XML.toJSONObject` under `affected[].ecosystem_specific` (matches `SwiftMessageParser`). (3) On re-publish, POST then PUT the same `RHLW-*` id so existing tenants can refresh. |
+| **Consequences** | Re-run `GUID=… ./publish-remediation.sh org.json:json:20220320 rhlw-00003 "…"` after upgrading the script so TPA holds sinks; then re-run adapt-plan. Generic publishes (jackson, commons-text) get correct CVSS/refs but still no sinks until catalog entries are added. Extends ADR-073 / ADR-083. |
+| **Relates** | [ADR-073](#adr-073--wire-transfer-orgjson-adapt-plan-junction-fixture), [ADR-083](#adr-083--remiq-deep-look-on-adapt-plan-tpa-osv--rgctl) |
+
 ---
 
 ## ADR-082 — One-MR adapt-plan (approve on issue)
@@ -950,6 +961,7 @@ Copy and fill for each new decision:
 | GitLab remIQ agent user for adapt-plan | ADR-081 |
 | One-MR adapt-plan (approve on issue) | ADR-082 |
 | remIQ deep-look (TPA OSV + rgctl) | ADR-083 |
+| publish-remediation OSV enrichment + sinks | ADR-085 |
 | No Lightwell credentials / inject later | ADR-001 |
 | Dashboard off by default | ADR-002 |
 | EDA JTs per org | ADR-003 |

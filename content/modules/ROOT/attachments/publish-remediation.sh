@@ -5,24 +5,41 @@
 #   2. Publishes OSV advisories to TPA so the base version shows vulnerabilities
 #      that are resolved by the remediated version
 #
-# Usage: ./publish-remediation.sh <groupId:artifactId:version> <rhlw-suffix> [description]
+# Usage: ./publish-remediation.sh <groupId:artifactId:version> <rhlw-suffix> [description] [cve-id]
 #
 # Example:
 #   ./publish-remediation.sh com.fasterxml.jackson.core:jackson-databind:2.13.5 rhlw-00001 "Jackson Databind"
+# Junction fixture (ADR-073) — note the 0.0 padding in the suffix:
+#   ./publish-remediation.sh org.json:json:20220320 0.0.rhlw-00003 "org.json nesting" CVE-2022-45688
+#
+# CVE_IDS=CVE-2022-45688 overrides TPA search when the tenant CVE corpus
+# lacks the advisory (q=json matches jackson). A CVE in [description] is
+# also preferred when TPA returns unrelated hits.
 
 set -euo pipefail
 
+# When run from a checked-out tree, prefer the sibling builder. Lab content
+# uses `curl …/publish-remediation.sh | bash -s -- …`, so BASH_SOURCE is a
+# pipe fd with no sibling — fall back to the embedded copy below.
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || true)
+BUILD_OSV_PY=""
+if [ -n "${SCRIPT_DIR}" ] && [ -f "${SCRIPT_DIR}/build-osv-advisory.py" ]; then
+  BUILD_OSV_PY="${SCRIPT_DIR}/build-osv-advisory.py"
+fi
+
 if [ $# -lt 2 ]; then
-  echo "Usage: $0 <groupId:artifactId:version> <rhlw-suffix> [description]"
+  echo "Usage: $0 <groupId:artifactId:version> <rhlw-suffix> [description] [cve-id]"
   echo ""
   echo "Example:"
   echo "  $0 com.fasterxml.jackson.core:jackson-databind:2.13.5 rhlw-00001 \"Jackson Databind\""
+  echo "  $0 org.json:json:20220320 0.0.rhlw-00003 \"org.json nesting\" CVE-2022-45688"
   exit 1
 fi
 
 GAV="$1"
 RHLW_SUFFIX="$2"
 DESCRIPTION="${3:-Lightwell-remediated build}"
+CVE_OVERRIDE="${4:-${CVE_IDS:-}}"
 
 # Parse GAV
 GROUP_ID=$(echo "${GAV}" | cut -d: -f1)
@@ -384,9 +401,21 @@ print(' '.join(ids[:10]))
   fi
 fi
 
+# Prefer an explicit CVE (arg/env) or one named in the description. TPA
+# free-text for short artifactIds like "json" returns jackson CVEs first —
+# those must not become the Lightwell advisory for org.json.
+DESC_CVE=$(printf '%s' "${DESCRIPTION}" | grep -Eo 'CVE-[0-9]{4}-[0-9]+' | head -1 || true)
+FORCE_CVE="${CVE_OVERRIDE:-${DESC_CVE}}"
+if [ -n "${FORCE_CVE}" ]; then
+  FORCE_CVE=$(printf '%s' "${FORCE_CVE}" | tr ',;' '  ')
+  echo "  Using explicit CVE(s): ${FORCE_CVE}"
+  VULN_IDS="${FORCE_CVE}"
+fi
+
 if [ -z "${VULN_IDS}" ]; then
   echo ""
   echo "  No CVEs found for ${ARTIFACT_ID} in TPA — skipping advisory publication."
+  echo "  Tip: pass the CVE as a 4th arg or CVE_IDS=… when the corpus lacks it."
   echo ""
   echo "=== Remediation published (Nexus only) ==="
   exit 0
@@ -405,84 +434,334 @@ YEAR=$(date +%Y)
 echo ""
 echo ""
 echo "--- Publishing Lightwell OSV advisories ---"
+echo "  (GHSA/OSV enrichment + curated sinks when known)"
+
+# Write the embedded builder once per run when the sibling module is absent
+# (curl|bash lab path). Keep in sync with build-osv-advisory.py.
+EMBED_BUILDER=""
+write_embedded_builder() {
+  EMBED_BUILDER=$(mktemp)
+  cat > "${EMBED_BUILDER}" <<'BUILD_OSV_PY'
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import urllib.error
+import urllib.request
+from typing import Any
+
+OSV_API = "https://api.osv.dev/v1/vulns"
+SINK_CATALOG: dict[str, dict[str, list[str]]] = {
+    "org.json:json": {
+        "affected_classes": ["org.json.JSONML", "org.json.XML"],
+        "affected_methods": [
+            "org.json.JSONML.toJSONArray",
+            "org.json.JSONML.toJSONObject",
+            "org.json.XML.toJSONObject",
+        ],
+    },
+}
+LIGHTWELL_REF = {
+    "url": "https://access.redhat.com/security/updates/lightwell",
+    "type": "WEB",
+}
+
+
+def http_get_json(url: str, timeout: float = 30.0) -> dict[str, Any] | None:
+    try:
+        req = urllib.request.Request(url, headers={"Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.load(resp)
+    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+        return None
+
+
+def fetch_upstream(cve_id: str) -> dict[str, Any]:
+    primary = http_get_json(f"{OSV_API}/{cve_id}") or {}
+    merged: dict[str, Any] = dict(primary)
+    for alias in list(primary.get("aliases") or []):
+        if not str(alias).startswith("GHSA-"):
+            continue
+        ghsa = http_get_json(f"{OSV_API}/{alias}")
+        if not ghsa:
+            continue
+        if not merged.get("summary") and ghsa.get("summary"):
+            merged["summary"] = ghsa["summary"]
+        if not merged.get("details") and ghsa.get("details"):
+            merged["details"] = ghsa["details"]
+        if not merged.get("severity") and ghsa.get("severity"):
+            merged["severity"] = ghsa["severity"]
+        merged.setdefault("_ghsa", ghsa)
+        break
+    return merged
+
+
+def merge_aliases(cve_id: str, upstream: dict[str, Any]) -> list[str]:
+    out: list[str] = []
+    for item in [cve_id, *(upstream.get("aliases") or [])]:
+        if item and item not in out:
+            out.append(item)
+    ghsa = upstream.get("_ghsa") or {}
+    for item in ghsa.get("aliases") or []:
+        if item and item not in out:
+            out.append(item)
+    if ghsa.get("id") and ghsa["id"] not in out:
+        out.append(ghsa["id"])
+    return out
+
+
+def merge_severity(upstream: dict[str, Any]) -> list[dict[str, str]]:
+    for source in (upstream, upstream.get("_ghsa") or {}):
+        sev = source.get("severity")
+        if isinstance(sev, list) and sev:
+            cleaned = []
+            for entry in sev:
+                if not isinstance(entry, dict):
+                    continue
+                typ = entry.get("type") or "CVSS_V3"
+                score = entry.get("score")
+                if score:
+                    cleaned.append({"type": typ, "score": score})
+            if cleaned:
+                return cleaned
+    return [
+        {
+            "type": "CVSS_V3",
+            "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+        }
+    ]
+
+
+def merge_references(upstream: dict[str, Any]) -> list[dict[str, str]]:
+    refs: list[dict[str, str]] = [dict(LIGHTWELL_REF)]
+    seen = {LIGHTWELL_REF["url"]}
+    for source in (upstream, upstream.get("_ghsa") or {}):
+        for ref in source.get("references") or []:
+            if not isinstance(ref, dict):
+                continue
+            url = ref.get("url")
+            if not url or url in seen:
+                continue
+            seen.add(url)
+            entry: dict[str, str] = {"url": url}
+            if ref.get("type"):
+                entry["type"] = str(ref["type"])
+            refs.append(entry)
+    return refs
+
+
+def sink_ecosystem_specific(package_name: str) -> dict[str, Any] | None:
+    sinks = SINK_CATALOG.get(package_name)
+    if not sinks:
+        return None
+    methods = list(sinks.get("affected_methods") or [])
+    classes = list(sinks.get("affected_classes") or [])
+    if not methods and not classes:
+        return None
+    imports: list[dict[str, Any]] = []
+    by_class: dict[str, list[str]] = {}
+    for method in methods:
+        if "." not in method:
+            continue
+        cls, _, name = method.rpartition(".")
+        by_class.setdefault(cls, []).append(name)
+    for cls in classes:
+        by_class.setdefault(cls, [])
+    for cls, symbols in by_class.items():
+        imports.append({"path": cls, "symbols": symbols or ["*"]})
+    return {
+        "affected_methods": methods,
+        "affected_classes": classes,
+        "imports": imports,
+    }
+
+
+def upstream_fixed(upstream: dict[str, Any], package_name: str) -> str | None:
+    for source in (upstream, upstream.get("_ghsa") or {}):
+        for entry in source.get("affected") or []:
+            pkg = (entry.get("package") or {}).get("name") or ""
+            if pkg != package_name:
+                continue
+            for rng in entry.get("ranges") or []:
+                for event in rng.get("events") or []:
+                    if event.get("fixed"):
+                        return str(event["fixed"])
+    return None
+
+
+def build_advisory(
+    *,
+    adv_id: str,
+    cve_id: str,
+    group_id: str,
+    artifact_id: str,
+    base_version: str,
+    rhlw_version: str,
+    description: str,
+    published: str,
+    modified: str | None = None,
+) -> dict[str, Any]:
+    package_name = f"{group_id}:{artifact_id}"
+    upstream = fetch_upstream(cve_id)
+    upstream_summary = (upstream.get("summary") or "").strip()
+    upstream_details = (upstream.get("details") or "").strip()
+    summary = f"{description} ({package_name}): Lightwell remediation for {cve_id}"
+    if upstream_summary:
+        summary = f"{summary} — {upstream_summary}"
+    details_parts = [
+        f"{package_name} {base_version} is affected by {cve_id}. "
+        f"The Lightwell-remediated build {rhlw_version} resolves this "
+        f"vulnerability while preserving API compatibility."
+    ]
+    if upstream_details:
+        details_parts.append(upstream_details)
+    affected_entry: dict[str, Any] = {
+        "package": {
+            "ecosystem": "Maven",
+            "name": package_name,
+            "purl": f"pkg:maven/{group_id}/{artifact_id}",
+        },
+        "ranges": [
+            {
+                "type": "ECOSYSTEM",
+                "events": [
+                    {"introduced": "0"},
+                    {"fixed": rhlw_version},
+                ],
+            }
+        ],
+    }
+    eco = sink_ecosystem_specific(package_name)
+    if eco:
+        affected_entry["ecosystem_specific"] = eco
+    return {
+        "schema_version": "1.6.8",
+        "id": adv_id,
+        "published": published,
+        "modified": modified or published,
+        "severity": merge_severity(upstream),
+        "references": merge_references(upstream),
+        "summary": summary,
+        "details": "\n\n".join(details_parts),
+        "aliases": merge_aliases(cve_id, upstream),
+        "affected": [affected_entry],
+        "credits": [
+            {"name": "Red Hat Lightwell", "type": "REMEDIATION_DEVELOPER"}
+        ],
+        "database_specific": {
+            "lightwell": {
+                "source": "pnc-build",
+                "backport_base_version": base_version,
+                "upstream_fixed": upstream_fixed(upstream, package_name),
+            }
+        },
+    }
+
+
+def main() -> int:
+    p = argparse.ArgumentParser()
+    p.add_argument("--out", required=True)
+    p.add_argument("--adv-id", required=True)
+    p.add_argument("--cve-id", required=True)
+    p.add_argument("--group-id", required=True)
+    p.add_argument("--artifact-id", required=True)
+    p.add_argument("--base-version", required=True)
+    p.add_argument("--rhlw-version", required=True)
+    p.add_argument("--description", required=True)
+    p.add_argument("--published", required=True)
+    p.add_argument("--modified", default="")
+    args = p.parse_args()
+    doc = build_advisory(
+        adv_id=args.adv_id,
+        cve_id=args.cve_id,
+        group_id=args.group_id,
+        artifact_id=args.artifact_id,
+        base_version=args.base_version,
+        rhlw_version=args.rhlw_version,
+        description=args.description,
+        published=args.published,
+        modified=args.modified or None,
+    )
+    with open(args.out, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, indent=2)
+        fh.write("\n")
+    sinks = (doc["affected"][0].get("ecosystem_specific") or {}).get(
+        "affected_methods"
+    ) or []
+    sev = (doc.get("severity") or [{}])[0].get("score", "?")
+    print(
+        f"enriched aliases={','.join(doc.get('aliases') or [])} "
+        f"severity={sev} sinks={len(sinks)}",
+        file=sys.stderr,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+BUILD_OSV_PY
+}
+
+build_osv_advisory() {
+  # Args forwarded to build-osv-advisory.py
+  local builder="${BUILD_OSV_PY}"
+  if [ -z "${builder}" ]; then
+    if [ -z "${EMBED_BUILDER}" ]; then
+      write_embedded_builder
+    fi
+    builder="${EMBED_BUILDER}"
+  fi
+  python3 "${builder}" "$@"
+}
 
 for i in $(seq 0 $((CVE_COUNT - 1))); do
   CVE_ID="${CVE_ARRAY[$i]}"
   ADV_ID="RHLW-${YEAR}-$((NUM_BASE + i))"
   OSV_FILE=$(mktemp)
-  # The summary carries the Maven coordinate as well as the product name:
-  # TPA free-text search matches the human name, not the artifactId, so
-  # without it query-tpa.yml cannot find the advisory we just published
-  # and the MR renders "CVE: not referenced".
-  # NB: comments must stay out here — anything inside the heredoc below is
-  # emitted verbatim into the JSON and TPA rejects it with JsonParse.
+  # Summary still carries the Maven coordinate: TPA free-text search and
+  # query-tpa.yml match on it. Builder also pulls GHSA severity/aliases/refs
+  # and curated sinks (e.g. org.json JSONML) for rgctl deep-look.
 
-  cat > "${OSV_FILE}" <<OSVEOF
-{
-  "schema_version": "1.6.8",
-  "id": "${ADV_ID}",
-  "published": "${NOW}",
-  "modified": "${NOW}",
-  "severity": [
-    {
-      "type": "CVSS_V3",
-      "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
-    }
-  ],
-  "references": [
-    {
-      "url": "https://access.redhat.com/security/updates/lightwell",
-      "type": "WEB"
-    }
-  ],
-  "summary": "${DESCRIPTION} (${GROUP_ID}:${ARTIFACT_ID}): Lightwell remediation for ${CVE_ID}",
-  "details": "${GROUP_ID}:${ARTIFACT_ID} ${BASE_VERSION} is affected by ${CVE_ID}. The Lightwell-remediated build ${RHLW_VERSION} resolves this vulnerability while preserving API compatibility.",
-  "aliases": ["${CVE_ID}"],
-  "affected": [
-    {
-      "package": {
-        "ecosystem": "Maven",
-        "name": "${GROUP_ID}:${ARTIFACT_ID}"
-      },
-      "ranges": [
-        {
-          "type": "ECOSYSTEM",
-          "events": [
-            {
-              "introduced": "0"
-            },
-            {
-              "fixed": "${RHLW_VERSION}"
-            }
-          ]
-        }
-      ]
-    }
-  ],
-  "credits": [
-    {
-      "name": "Red Hat Lightwell",
-      "type": "REMEDIATION_DEVELOPER"
-    }
-  ],
-  "database_specific": {
-    "lightwell": {
-      "source": "pnc-build",
-      "backport_base_version": "${BASE_VERSION}"
-    }
-  }
-}
-OSVEOF
+  echo -n "  ${ADV_ID} (${CVE_ID}): building... "
+  if ! build_osv_advisory \
+      --out "${OSV_FILE}" \
+      --adv-id "${ADV_ID}" \
+      --cve-id "${CVE_ID}" \
+      --group-id "${GROUP_ID}" \
+      --artifact-id "${ARTIFACT_ID}" \
+      --base-version "${BASE_VERSION}" \
+      --rhlw-version "${RHLW_VERSION}" \
+      --description "${DESCRIPTION}" \
+      --published "${NOW}" \
+      --modified "${NOW}"; then
+    echo "FAILED (builder)"
+    rm -f "${OSV_FILE}"
+    continue
+  fi
 
-  echo -n "  ${ADV_ID} (${CVE_ID}): "
+  echo -n "POST "
   HTTP=$(curl -sk -X POST "https://${TPA_HOST}/api/v3/advisory" \
     -H "Authorization: Bearer ${TPA_TOKEN}" \
     -H "Content-Type: application/json" \
     --data-binary @"${OSV_FILE}" -o /dev/null -w "%{http_code}")
+  # Re-publish after enrichment: same RHLW id may already exist — try PUT.
+  if [ "${HTTP}" = "409" ] || [ "${HTTP}" = "400" ]; then
+    echo -n "(${HTTP}) PUT "
+    HTTP=$(curl -sk -X PUT "https://${TPA_HOST}/api/v3/advisory/${ADV_ID}" \
+      -H "Authorization: Bearer ${TPA_TOKEN}" \
+      -H "Content-Type: application/json" \
+      --data-binary @"${OSV_FILE}" -o /dev/null -w "%{http_code}" || true)
+  fi
   echo "HTTP ${HTTP}"
 
   rm -f "${OSV_FILE}"
 done
+
+if [ -n "${EMBED_BUILDER}" ]; then
+  rm -f "${EMBED_BUILDER}"
+fi
 
 echo ""
 echo "=== Remediation published ==="
