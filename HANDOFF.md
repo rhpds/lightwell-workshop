@@ -8,6 +8,7 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
+Last updated: 2026-12-04 (ADR-083 remIQ deep-look: TPA OSV + rgctl on plan)
 Last updated: 2026-12-04 (ADR-082 one-MR adapt-plan; approve on issue)
 Last updated: 2026-12-04 (remIQ agent GitLab avatar)
 Last updated: 2026-12-04 (ADR-081 GitLab remiq-agent user for adapt-plan attribution)
@@ -45,6 +46,13 @@ Last updated: 2026-11-19 (Module 3 procedural restructure; Antora build verified
 | PR failure adapt-plan (plan issue → `/approve-plan` on issue → push onto Renovate MR; Dev Spaces on re-fail) | OpenSpec [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/) · [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction) · [ADR-082](ADR.md#adr-082--one-mr-adapt-plan-approve-on-issue) · [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure) · E2E `qa-automation/test-adapt-plan-flow.sh` · agent/runner in `rhpds/lw-sdlc-opencode` |
 
 ## Recently done
+
+- **remIQ deep-look on plan (4 Dec, ADR-083).** `MODE=plan` clones the
+  Renovate MR, fetches OSV from TPA when possible, runs rgctl
+  classify/blast/taint + SBOM communities, and writes a remIQ-shaped issue
+  (still never edits `pom.xml`). Needs TPA `oidc-cli` in `sdlc-{guid}`,
+  rebuild `sdlc-opencode`, refresh `adapt-plan` Pipeline, re-seed PaC.
+  → [ADR-083](ADR.md#adr-083--remiq-deep-look-on-adapt-plan-tpa-osv--rgctl)
 
 - **One-MR adapt-plan (4 Dec, ADR-082).** Plan issue remains the only
   `/approve-plan` gate; plan posts a link comment on the Renovate MR; apply

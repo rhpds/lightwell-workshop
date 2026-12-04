@@ -106,6 +106,19 @@ spec:
                 --dry-run=client -o yaml | oc apply -f -
               rm -f "${BUNDLE_FILE}" "${COMMENT_FILE}"
 
+              # Copy TPA oidc-cli into sdlc so MODE=plan can fetch OSV (secret lives in build-*).
+              BUILD_NS="build-${GUID}"
+              if oc get secret oidc-cli -n "${BUILD_NS}" >/dev/null 2>&1; then
+                TPA_SECRET=$(oc get secret oidc-cli -n "${BUILD_NS}" -o jsonpath='{.data.client-secret}' | base64 -d)
+                oc create secret generic oidc-cli \
+                  -n "${SDLC_NS}" \
+                  --from-literal=client-secret="${TPA_SECRET}" \
+                  --dry-run=client -o yaml | oc apply -f -
+                echo "STAGE kickoff: synced oidc-cli into ${SDLC_NS}"
+              else
+                echo "WARN: oidc-cli missing in ${BUILD_NS}; plan deep-look will skip TPA OSV" >&2
+              fi
+
               # Heredoc body is column-0 relative; Helm already strips the common
               # script indent, so do not sed-strip further (that breaks nested YAML).
               cat <<EOF | oc apply -f -
@@ -165,6 +178,21 @@ spec:
                             value: "${GUID}"
                           - name: MAVEN_MIRROR_URL
                             value: "http://nexus.lightwell-nexus-${GUID}.svc:8081/repository/maven-public"
+                          # TPA OSV + SBOM communities for remIQ deep-look (MODE=plan).
+                          - name: TPA_URL
+                            value: {{ include "bootstrap-tenant.tpaUrl" . | quote }}
+                          - name: TPA_CLIENT_ID
+                            value: {{ .Values.tpa.oidc.cliClientId | quote }}
+                          - name: KC_TOKEN_URL
+                            value: {{ printf "%s/realms/%s/protocol/openid-connect/token" (include "bootstrap-tenant.keycloakUrl" .) .Values.keycloak.realm | quote }}
+                          - name: TPA_APPS
+                            value: "wire-transfer-svc,benefits-mgmt-app,report-generator-app"
+                          - name: TPA_CLIENT_SECRET
+                            valueFrom:
+                              secretKeyRef:
+                                name: oidc-cli
+                                key: client-secret
+                                optional: true
                           - name: OPENAI_API_KEY
                             valueFrom:
                               secretKeyRef:

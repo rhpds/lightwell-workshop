@@ -202,7 +202,7 @@ flowchart TD
 
 | `mode` | How it starts | What runs |
 |--------|---------------|-----------|
-| `plan` | `report-validation` kickoff | Runner creates/updates the issue via `gitlab_api.py` (**no LLM**), comments link on Renovate MR. Stops. |
+| `plan` | `report-validation` kickoff | Runner clones MR head, fetches TPA OSV (best-effort), runs rgctl deep-look, creates remIQ issue, comments link on Renovate MR. Stops (no code changes). |
 | `apply` | Issue comment `/approve-plan` → EventListener `adapt-plan-issue-note` | Ephemeral Sandbox + OpenCode agent implements the plan, pushes onto the Renovate MR |
 | `tweak` | Issue comment `/tweak-plan …` → same EL | Agent revises Proposal/Tasks from the comment, then implements on that same MR |
 
