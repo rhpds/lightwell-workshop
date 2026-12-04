@@ -110,12 +110,13 @@ function formatInlineMd(text) {
         return key;
     };
 
-    // [label](https://…) — href must be http(s) only
-    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, label, href) => {
-        const safeHref = sanitizeUrl(href);
+    // [label](url) — href must be http(s) or a relative /path
+    s = s.replace(/\[([^\]]+)\]\(((?:https?:\/\/|\/)[^)\s]+)\)/g, (_, label, href) => {
+        const isRelative = href.startsWith('/');
+        const safeHref = isRelative ? escapeHtml(href) : sanitizeUrl(href);
         if (!safeHref) return label;
         return stash(
-            `<a class="sn-md-link" href="${safeHref}" target="_blank" rel="noopener noreferrer">${label}</a>`
+            `<a class="sn-md-link" href="${safeHref}"${isRelative ? '' : ' target="_blank" rel="noopener noreferrer"'}>${label}</a>`
         );
     });
 
@@ -599,6 +600,27 @@ async function loadDetail(number) {
             <a href="#">Related Search Results &nbsp;&#9654;</a>
         </div>
 
+        <!-- Attachments -->
+        <div class="sn-attachments-section" style="margin-top:16px;">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+                <span class="sn-form-label" style="font-weight:600;">Attachments (${(inc.attachments || []).length})</span>
+                <label class="sn-btn sn-btn-outline" style="cursor:pointer;font-size:12px;">
+                    &#128206; Upload
+                    <input type="file" id="attachmentFileInput" data-incident="${escapeHtml(inc.number)}" style="display:none" accept=".txt,.md,.pdf,.json,.csv,.log,.xml,.yaml,.yml">
+                </label>
+            </div>
+            <div id="attachmentList">
+                ${(inc.attachments || []).map(a => `
+                    <div style="display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid #eee;">
+                        <span style="font-size:16px;">&#128196;</span>
+                        <a href="/api/v1/incidents/${escapeHtml(inc.number)}/attachments/${escapeHtml(a.sys_id)}" class="sn-link" target="_blank">${escapeHtml(a.file_name)}</a>
+                        <span style="color:#888;font-size:12px;">(${(a.size_bytes / 1024).toFixed(1)} KB)</span>
+                        <span style="color:#888;font-size:12px;">${formatDatetime(a.created_on)}</span>
+                    </div>
+                `).join('') || '<div style="color:#888;font-size:13px;">No attachments</div>'}
+            </div>
+        </div>
+
         <!-- Additional comments -->
         <div style="display:flex;align-items:flex-start;margin-top:16px;">
             <span class="sn-comments-label">Additional comments (Customer visible)</span>
@@ -706,6 +728,27 @@ async function loadDetail(number) {
                 await loadDetail(number);
             } finally {
                 postBtn.disabled = false;
+            }
+        });
+    }
+
+    const fileInput = document.getElementById('attachmentFileInput');
+    if (fileInput) {
+        fileInput.addEventListener('change', async () => {
+            const file = fileInput.files[0];
+            if (!file) return;
+            const number = fileInput.getAttribute('data-incident');
+            const formData = new FormData();
+            formData.append('file', file);
+            const res = await fetch('/api/v1/incidents/' + encodeURIComponent(number) + '/attachments', {
+                method: 'POST',
+                body: formData,
+            });
+            if (res.ok) {
+                await loadDetail(number);
+            } else {
+                const err = await res.json().catch(() => ({}));
+                alert(err.error || 'Upload failed');
             }
         });
     }

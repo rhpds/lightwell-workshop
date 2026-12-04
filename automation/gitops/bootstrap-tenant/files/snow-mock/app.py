@@ -1,7 +1,10 @@
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, jsonify, request, send_from_directory, send_file
 import os
+import io
 import json
 import datetime
+import base64
+import uuid
 
 app = Flask(__name__, static_folder='static', static_url_path='/static')
 
@@ -629,6 +632,10 @@ def get_next_number(prefix, db_keys):
 
 # Incident journal / work notes (keyed by incident number)
 comments_db = {}
+
+# Attachments (keyed by incident number → list of attachment metadata)
+# File content stored base64-encoded in memory.
+attachments_db = {}
 _comment_seq = 0
 
 # --- Persistence -----------------------------------------------------------
@@ -651,6 +658,7 @@ def _persist():
         with open(tmp, "w") as f:
             json.dump({"incidents": incidents_db,
                        "comments": comments_db,
+                       "attachments": attachments_db,
                        "comment_seq": _comment_seq}, f)
         os.replace(tmp, STATE_FILE)  # atomic, so a crash cannot truncate it
     except OSError as exc:
@@ -669,9 +677,10 @@ def _restore():
         return
     # Saved state fully replaces seed data when a state file exists (seeds are
     # only for a never-persisted fresh start). Empty {"incidents": {}} clears all.
-    global incidents_db, comments_db
+    global incidents_db, comments_db, attachments_db
     incidents_db = dict(saved.get("incidents") or {})
     comments_db = dict(saved.get("comments") or {})
+    attachments_db = dict(saved.get("attachments") or {})
     _comment_seq = int(saved.get("comment_seq") or 0)
     app.logger.info("restored %d incidents from %s", len(incidents_db), STATE_FILE)
 
@@ -863,6 +872,10 @@ def get_incident(incident_number):
         if (i.get("parent_incident") or "").upper() == key
     ]
     result["child_incidents"] = sorted(children)
+    result["attachments"] = [
+        {k: v for k, v in a.items() if k != "data"}
+        for a in attachments_db.get(key, [])
+    ]
     return jsonify({"result": result})
 
 
@@ -900,6 +913,74 @@ def create_comment(incident_number):
         comment_type=request.json.get("type", "additional_comments"),
     )
     return jsonify({"result": comment}), 201
+
+
+@app.route('/api/v1/incidents/<string:incident_number>/attachments', methods=['GET'])
+def list_attachments(incident_number):
+    key = incident_number.upper()
+    if key not in incidents_db:
+        return jsonify({"error": "Incident not found"}), 404
+    atts = attachments_db.get(key, [])
+    return jsonify({"result": [
+        {k: v for k, v in a.items() if k != "data"} for a in atts
+    ]})
+
+
+@app.route('/api/v1/incidents/<string:incident_number>/attachments', methods=['POST'])
+def upload_attachment(incident_number):
+    key = incident_number.upper()
+    if key not in incidents_db:
+        return jsonify({"error": "Incident not found"}), 404
+
+    if request.content_type and 'multipart/form-data' in request.content_type:
+        f = request.files.get('file')
+        if not f:
+            return jsonify({"error": "No file in upload"}), 400
+        file_name = f.filename or "attachment"
+        content_type = f.content_type or "application/octet-stream"
+        data = base64.b64encode(f.read()).decode()
+        size = len(base64.b64decode(data))
+    elif request.is_json:
+        file_name = request.json.get("file_name", "attachment")
+        content_type = request.json.get("content_type", "application/octet-stream")
+        data = request.json.get("data", "")
+        size = len(base64.b64decode(data)) if data else 0
+    else:
+        return jsonify({"error": "Use multipart/form-data or JSON with base64 data"}), 400
+
+    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    att = {
+        "sys_id": str(uuid.uuid4()),
+        "file_name": file_name,
+        "content_type": content_type,
+        "size_bytes": size,
+        "table_name": "incident",
+        "table_sys_id": key,
+        "uploaded_by": request.json.get("uploaded_by", "api_user") if request.is_json else "api_user",
+        "created_on": now_iso,
+        "data": data,
+    }
+    attachments_db.setdefault(key, []).append(att)
+    if key in incidents_db:
+        incidents_db[key]["updated_on"] = now_iso
+    _persist()
+    return jsonify({"result": {k: v for k, v in att.items() if k != "data"}}), 201
+
+
+@app.route('/api/v1/incidents/<string:incident_number>/attachments/<string:sys_id>', methods=['GET'])
+def download_attachment(incident_number, sys_id):
+    key = incident_number.upper()
+    atts = attachments_db.get(key, [])
+    att = next((a for a in atts if a["sys_id"] == sys_id), None)
+    if not att:
+        return jsonify({"error": "Attachment not found"}), 404
+    data = base64.b64decode(att["data"])
+    return send_file(
+        io.BytesIO(data),
+        mimetype=att["content_type"],
+        as_attachment=True,
+        download_name=att["file_name"],
+    )
 
 
 @app.route('/api/v1/incidents', methods=['POST'])
