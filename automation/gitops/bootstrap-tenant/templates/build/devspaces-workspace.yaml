@@ -5,7 +5,8 @@
 {{- $group := include "bootstrap-tenant.gitlabGroup" . -}}
 # Pre-warmed Acme lab workspace: three GitLab apps on main + Java/Maven + OpenCode.
 # MR links open the CDE URL (ADR-077); students then checkout the MR branch.
-{{- $factory := include "bootstrap-tenant.devspacesFactoryBase" . -}}
+{{- /* keep a newline after this assign — {{- … -}} was gluing apiVersion onto the comment */}}
+{{- $factory := include "bootstrap-tenant.devspacesFactoryBase" . }}
 apiVersion: workspace.devfile.io/v1alpha2
 kind: DevWorkspace
 metadata:
