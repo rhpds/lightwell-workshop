@@ -164,15 +164,15 @@ When Red Hat publishes a new Lightwell remediation, two things happen:
 
 The OSV metadata is key: Red Hat publishes machine-readable https://ossf.github.io/osv-schema/[OSV^] vulnerability data for every Lightwell remediation. This allows security scanners, SBOMs, and platforms like TPA to automatically recognize which CVEs a given `.rhlw` version resolves — closing the loop between remediation and verification without manual triage.
 
-For this step, you will briefly play the role of a Lightwell release engineer and publish a new remediation for Jackson Databind (one of the vulnerable dependencies in `report-generator-app`). Run the following command in the terminal on the right:
+For this step, you will briefly play the role of a Lightwell release engineer and publish a new remediation for the embedded Tomcat (one of the vulnerable dependencies in `report-generator-app`). Run the following command in the terminal on the right:
 
 [source,bash,role=execute,subs=attributes+]
 ----
 curl -sSL https://showroom-{user}-showroom.{openshift_cluster_ingress_domain}/modules/_attachments/publish-remediation.sh \
   | bash -s -- \
-  com.fasterxml.jackson.core:jackson-databind:2.13.5 \
+  org.apache.tomcat.embed:tomcat-embed-core:9.0.83 \
   rhlw-00001 \
-  "Jackson Databind"
+  "Apache Tomcat"
 ----
 
 The script discovers your artifact manager and TPA instances automatically, publishes the remediated artifact, and publishes OSV advisories to TPA. It should succeed and end with:
@@ -181,21 +181,21 @@ The script discovers your artifact manager and TPA instances automatically, publ
 ----
 === Remediation published ===
 
-  Nexus:  com.fasterxml.jackson.core:jackson-databind:2.13.5.rhlw-00001
+  Nexus:  org.apache.tomcat.embed:tomcat-embed-core:9.0.83.rhlw-00001
           https://<nexus-host>/repository/lightwell-remediated
 
-  TPA:    3 advisories published
+  TPA:    36 advisories published, 0 failed
           https://<tpa-host>
 ----
 
 === Verifying the Remediation in the Artifact Manager
 
 . Switch to the *Nexus* tab on the right (or https://nexus-lightwell-nexus-{guid}.{openshift_cluster_ingress_domain}[open it in a new tab^]). Log in with `admin` / `{password}`. If the left navigation is hidden, click the menu button (&#9776;) in the upper-left corner, then click *Browse*.
-. Select the `lightwell-remediated` repository. Navigate to `com/fasterxml/jackson/core/jackson-databind/2.13.5.rhlw-00001/` — you should see the POM and JAR that the publish script uploaded.
+. Select the `lightwell-remediated` repository. Navigate to `/org/apache/tomcat/embed/tomcat-embed-core/9.0.83.rhlw-00001/` — you should see the POM and JAR that the publish script uploaded.
 +
 NOTE: You are logging in as `admin` because this is your dedicated artifact manager — each workshop participant gets their own. In a production environment, this would be your organization's artifact repository administrator.
 +
-image::nexus-remediation-detail.png[Nexus showing the jackson-databind 2.13.5.rhlw-00001 artifact,link=_images/nexus-remediation-detail.png,window=_images]
+image::nexus-remediation-detail.png[Nexus showing the tomcat-embed-core 9.0.83.rhlw-00001 artifact,link=_images/nexus-remediation-detail.png,window=_images]
 +
 This is the artifact that Renovate will discover when it scans for new Lightwell versions. In production, these artifacts are published by Red Hat to the Lightwell registry; here your artifact manager acts as a local mirror.
 
@@ -204,9 +204,9 @@ This is the artifact that Renovate will discover when it scans for new Lightwell
 While Renovate works in the background to detect the new remediation, verify that TPA has received the advisories and linked them to your application.
 
 . Switch to the *TPA* tab on the right (or https://tpa-{guid}.{openshift_cluster_ingress_domain}[open it in a new tab^]). Log in via SSO with `{user}` / `{password}`.
-. Navigate to *Advisories*. Type `RHLW` in the search box (or sort by date — the Lightwell advisories will be at the top). You should see the newly published `RHLW-` advisories for `jackson-databind`.
+. Navigate to *Advisories*. Type `RHLW` in the search box (or sort by date — the Lightwell advisories will be at the top). You should see the newly published `RHLW-` advisories for `tomcat-embed-core`.
 +
-image::tpa-rhlw-advisories.png[TPA Advisories showing the RHLW advisories for jackson-databind,link=_images/tpa-rhlw-advisories.png,window=_images]
+image::tpa-rhlw-advisories.png[TPA Advisories showing the RHLW advisories for tomcat-embed-core,link=_images/tpa-rhlw-advisories.png,window=_images]
 
 . Click on one of the RHLW advisories, then click the *Vulnerabilities* tab. You will see the CVE that this remediation addresses. Click the CVE for details — severity, description, and affected versions.
 
@@ -226,7 +226,7 @@ image::tpa-sbom-vulns-before.png[TPA showing the total vulnerability count for r
 .. Discover your repository
 .. Scan `pom.xml` and extract all dependencies
 .. Query the artifact manager for each dependency via the `maven-public` group
-.. Find `jackson-databind` has a new version: `2.13.5.rhlw-00001`
+.. Find `tomcat-embed-core` has a new version: `9.0.83.rhlw-00001`
 .. Create a merge request (MR) in GitLab (future runs will not make a new MR if the previous one is still open)
 +
 image::renovate-ui-log-mr-created.png[Renovate log showing MR created for the Lightwell remediation,link=_images/renovate-ui-log-mr-created.png,window=_images]
@@ -245,18 +245,18 @@ image::renovate-ui-pr-activity.png[PR activity showing the Lightwell remediation
 +
 image::gitlab-renovate-mr.png[Merge requests from Renovate Bot in GitLab,link=_images/gitlab-renovate-mr.png,window=_images]
 
-. Inspect the diff in the _Changes_ tab. You will see a single change in `pom.xml` — the `jackson-databind` version bumped to the remediated build:
+. Inspect the diff in the _Changes_ tab. You will see a single change in `pom.xml` — the `tomcat-embed-core` version bumped to the remediated build:
 +
 [source,diff]
 ----
-         <artifactId>jackson-databind</artifactId>
--        <version>2.13.5</version>
-+        <version>2.13.5.rhlw-00001</version>
+         <artifactId>tomcat-embed-core</artifactId>
+-        <version>9.0.83</version>
++        <version>9.0.83.rhlw-00001</version>
 ----
 +
-This is the Lightwell pattern: the upstream version stays the same (`2.13.5`), and the `.rhlw-00001` suffix indicates this is a remediated rebuild that preserves API compatibility.
+This is the Lightwell pattern: the upstream version stays the same (`9.0.83`), and the `.rhlw-00001` suffix indicates this is a remediated rebuild that preserves API compatibility.
 +
-NOTE: In this lab, `jackson-databind` was explicitly pinned in `pom.xml` so Renovate's regex manager could detect it. In production, the https://github.com/lightwell-experience/renovate-config[Lightwell Renovate config^] includes a `pin-transitives` script that automatically discovers *all* transitive dependencies with available Lightwell remediations — including BOM-managed ones — and generates a pinning BOM you import into `dependencyManagement`. This means you do not need to manually pin every dependency; the script handles discovery across the full dependency tree.
+NOTE: In this lab, `tomcat-embed-core` was explicitly pinned in `pom.xml` so Renovate's regex manager could detect it. In production, the https://github.com/lightwell-experience/renovate-config[Lightwell Renovate config^] includes a `pin-transitives` script that automatically discovers *all* transitive dependencies with available Lightwell remediations — including BOM-managed ones, like `tomcat-embed-core` — and generates a pinning BOM you import into `dependencyManagement`. This means you do not need to manually pin every dependency; the script handles discovery across the full dependency tree.
 
 . Before you can merge, a Pipelines-as-Code pipeline must finish and report success. Scroll to the bottom of the merge request — if you see *Merge blocked: Pipeline must succeed*, the pipeline is still running. This is expected and usually takes about 90 seconds.
 +
@@ -301,7 +301,7 @@ This exercise demonstrates that quick wins with Lightwell are real — a remedia
 +
 image::tpa-sbom-comparison.png[TPA showing both SBOMs with reduced vulnerability count after remediation,link=_images/tpa-sbom-comparison.png,window=_images]
 +
-That is the Lightwell value in one screenshot: the same application, the same upstream version of `jackson-databind`, but the remediated `.rhlw-00001` build eliminates known CVEs without changing your application code or upgrading to an untested major version. A handful of resolved CVEs from a single dependency is a modest win — but the real value emerges at scale, when Lightwell is continuously remediating dozens, hundreds, or thousands of libraries across your entire application portfolio, integrated with your change management and approval workflows. That is what the next module is about.
+That is the Lightwell value in one screenshot: the same application, the same upstream version of `tomcat-embed-core`, but the remediated `.rhlw-00001` build eliminates known CVEs without changing your application code or upgrading to an untested major version. A handful of resolved CVEs from a single dependency is a modest win — but the real value emerges at scale, when Lightwell is continuously remediating dozens, hundreds, or thousands of libraries across your entire application portfolio, integrated with your change management and approval workflows. That is what the next module is about.
 
 == Summary
 
