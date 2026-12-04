@@ -5,13 +5,17 @@
 #   2. Publishes OSV advisories to TPA so the base version shows vulnerabilities
 #      that are resolved by the remediated version
 #
-# Usage: ./publish-remediation.sh <groupId:artifactId:version> <rhlw-suffix> [description] [cve-id]
+# Usage:
+#   ./publish-remediation.sh <groupId:artifactId:version> <rhlw-suffix> [description] [cve-id]
+#   ./publish-remediation.sh adapt-plan
 #
 # Example:
 #   ./publish-remediation.sh com.fasterxml.jackson.core:jackson-databind:2.13.5 rhlw-00001 "Jackson Databind"
 # Junction fixture (ADR-073 / ADR-087) — note the 0.0 padding; uses the
-# hard-stop jar from fixtures/ or REMEDIATED_JAR (never restamped upstream):
+# hard-stop jar from fixtures/, Showroom _attachments/, or REMEDIATED_JAR
+# (never restamped upstream):
 #   ./publish-remediation.sh org.json:json:20220320 0.0.rhlw-00003 "org.json nesting" CVE-2022-45688
+#   ./publish-remediation.sh adapt-plan   # same GAV — Showroom student path
 #
 # CVE_IDS=CVE-2022-45688 overrides TPA search when the tenant CVE corpus
 # lacks the advisory (q=json matches jackson). A CVE in [description] is
@@ -28,12 +32,19 @@ if [ -n "${SCRIPT_DIR}" ] && [ -f "${SCRIPT_DIR}/build-osv-advisory.py" ]; then
   BUILD_OSV_PY="${SCRIPT_DIR}/build-osv-advisory.py"
 fi
 
+# Showroom / operator alias for the adapt-plan junction (ADR-073 / ADR-087).
+if [ "${1:-}" = "adapt-plan" ] || [ "${1:-}" = "--adapt-plan" ]; then
+  set -- "org.json:json:20220320" "0.0.rhlw-00003" "org.json nesting" "CVE-2022-45688"
+fi
+
 if [ $# -lt 2 ]; then
   echo "Usage: $0 <groupId:artifactId:version> <rhlw-suffix> [description] [cve-id]"
+  echo "       $0 adapt-plan"
   echo ""
   echo "Example:"
   echo "  $0 com.fasterxml.jackson.core:jackson-databind:2.13.5 rhlw-00001 \"Jackson Databind\""
   echo "  $0 org.json:json:20220320 0.0.rhlw-00003 \"org.json nesting\" CVE-2022-45688"
+  echo "  $0 adapt-plan"
   exit 1
 fi
 
@@ -181,8 +192,10 @@ echo "  POM created"
 # SwiftMessageParserIT green and breaks the adapt-plan demo. Prefer, in order:
 #   1) REMEDIATED_JAR=/path/to.jar
 #   2) remediation-helper/fixtures/<g>-<a>-<rhlw>.jar (when SCRIPT_DIR known)
-#   3) ~/.m2/repository/.../<rhlw>/<a>-<rhlw>.jar
-#   4) restamp upstream (forbidden for the org.json junction GAV)
+#   3) same basename next to this script (Showroom _attachments/ sibling)
+#   4) ~/.m2/repository/.../<rhlw>/<a>-<rhlw>.jar
+#   5) download from this tenant's Showroom _attachments/ (curl|bash path)
+#   6) restamp upstream (forbidden for the org.json junction GAV)
 echo "--- Creating JAR ---"
 JAR_FILE=$(mktemp)
 JAR_SOURCE=""
@@ -191,6 +204,8 @@ M2_JAR="${HOME}/.m2/repository/${GROUP_PATH}/${ARTIFACT_ID}/${RHLW_VERSION}/${AR
 FIXTURE_JAR=""
 if [ -n "${SCRIPT_DIR}" ] && [ -f "${SCRIPT_DIR}/fixtures/${FIXTURE_NAME}" ]; then
   FIXTURE_JAR="${SCRIPT_DIR}/fixtures/${FIXTURE_NAME}"
+elif [ -n "${SCRIPT_DIR}" ] && [ -f "${SCRIPT_DIR}/${FIXTURE_NAME}" ]; then
+  FIXTURE_JAR="${SCRIPT_DIR}/${FIXTURE_NAME}"
 fi
 # Junction GAV — restamp is not a remediation (ADR-073 / ADR-087).
 IS_ORGJSON_JUNCTION=false
@@ -198,6 +213,30 @@ if [ "${GROUP_ID}" = "org.json" ] && [ "${ARTIFACT_ID}" = "json" ] \
    && [ "${BASE_VERSION}" = "20220320" ] && [[ "${RHLW_SUFFIX}" == *rhlw-00003* ]]; then
   IS_ORGJSON_JUNCTION=true
 fi
+
+fetch_showroom_fixture() {
+  # curl|bash has no SCRIPT_DIR fixtures; pull the jar Antora already serves.
+  local host url
+  if [ -n "${FIXTURE_URL:-}" ]; then
+    url="${FIXTURE_URL}"
+  else
+    host="${SHOWROOM_HOST:-}"
+    if [ -z "${host}" ]; then
+      host=$(oc get route showroom -n "user-${GUID}-showroom" \
+        -o jsonpath='{.spec.host}' 2>/dev/null || true)
+    fi
+    if [ -z "${host}" ]; then
+      return 1
+    fi
+    url="https://${host}/modules/_attachments/${FIXTURE_NAME}"
+  fi
+  echo "  Fetching hard-stop jar from ${url}"
+  if curl -sfk --max-time 120 -o "${JAR_FILE}" "${url}" && [ -s "${JAR_FILE}" ]; then
+    JAR_SOURCE="showroom attachment ${url}"
+    return 0
+  fi
+  return 1
+}
 
 if [ -n "${REMEDIATED_JAR:-}" ] && [ -f "${REMEDIATED_JAR}" ]; then
   cp "${REMEDIATED_JAR}" "${JAR_FILE}"
@@ -208,12 +247,16 @@ elif [ -n "${FIXTURE_JAR}" ]; then
 elif [ -f "${M2_JAR}" ]; then
   cp "${M2_JAR}" "${JAR_FILE}"
   JAR_SOURCE="local m2 ${M2_JAR}"
+elif [ "${IS_ORGJSON_JUNCTION}" = true ] && fetch_showroom_fixture; then
+  :
 elif [ "${IS_ORGJSON_JUNCTION}" = true ]; then
   echo "ERROR: org.json junction requires the nesting hard-stop jar." >&2
   echo "  Restamping upstream ${BASE_VERSION} leaves SwiftMessageParserIT green." >&2
   echo "  Provide one of:" >&2
   echo "    REMEDIATED_JAR=/path/to/json-${RHLW_VERSION}.jar" >&2
   echo "    ${SCRIPT_DIR:-.}/fixtures/${FIXTURE_NAME}" >&2
+  echo "    Showroom attachment modules/_attachments/${FIXTURE_NAME}" >&2
+  echo "    FIXTURE_URL=https://…/${FIXTURE_NAME}" >&2
   echo "    ${M2_JAR}" >&2
   rm -f "${JAR_FILE}"
   exit 1

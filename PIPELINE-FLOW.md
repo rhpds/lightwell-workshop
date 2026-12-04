@@ -399,7 +399,22 @@ GUID=2tj57 ./publish-remediation.sh \
   0.0.rhlw-00003 \
   "org.json CVE-2022-45688 nesting depth" \
   CVE-2022-45688
+
+# Same junction via alias (operator or Showroom after oc login):
+GUID=2tj57 ./publish-remediation.sh adapt-plan
 ```
+
+**Showroom student one-liner** (script + hard-stop jar are Antora
+attachments; after Module 2 `oc login`):
+
+```bash
+curl -sSL https://showroom-<user>-showroom.<domain>/modules/_attachments/publish-remediation.sh \
+  | bash -s -- adapt-plan
+```
+
+The piped script discovers `user-<guid>-showroom`’s Route and downloads
+`org.json-json-20220320.0.0.rhlw-00003.jar` from `_attachments/` (never
+restamps upstream).
 
 Typical operator sequence:
 

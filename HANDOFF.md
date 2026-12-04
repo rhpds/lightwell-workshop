@@ -8,8 +8,9 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
+Last updated: 2026-12-04 (Showroom `adapt-plan` publish + hard-stop attachment)
 Last updated: 2026-12-04 (plan issue: threat-model.json under Verdict + attach)
-Last updated: 2026-12-04 (adapt-plan issue attaches OpenVEX from rgctl)
+Last updated: 2026-12-04 (adapt-28 plan issue #14 after ADR-089 ash/cp fixes)
 Last updated: 2026-12-04 (apply pushed to orphan mr-N; fix source_branch push)
 Last updated: 2026-12-04 (ADR-088 applied in adapt-plan-autonomous.sh; rebuild image)
 Last updated: 2026-12-04 (apply idle: .rgctl dirt skips nudge — ADR-088)
@@ -61,10 +62,20 @@ Last updated: 2026-11-19 (Module 3 procedural restructure; Antora build verified
 
 ## Recently done
 
+- **Showroom kickoff for adapt-plan junction (4 Dec, ADR-087).**
+  `publish-remediation.sh adapt-plan` alias + hard-stop jar mirrored under
+  `content/modules/ROOT/attachments/`. Piped Showroom runs discover the
+  tenant Showroom Route and download the jar (no restamp). Module 3 section
+  “When Validation Fails (adapt-plan)” has the student one-liner.
+  → [ADR-087](ADR.md#adr-087--orgjson-junction-gav-must-be-the-hard-stop-jar)
+
 - **Plan issue OpenVEX + threat model (4 Dec, ADR-089).** Builds OpenVEX
   0.2 and runs `rgctl vuln threat-model` on main; Verdict table ends with a
   **Threat model** link; both `openvex.json` and `threat-model.json` are
-  attached on the plan issue. Rebuild `sdlc-opencode`.
+  attached on the plan issue. First ship (`sdlc-opencode-33`) broke plan on
+  2tj57 `adapt-28`: ash rejected bash `ATTACH_ARGS=()`, then busybox `cp`
+  same-file aborted before issue-create. Fixed POSIX attach flags + no-op
+  copy; image `sdlc-opencode-35`.
   → [ADR-089](ADR.md#adr-089--adapt-plan-issue-carries-openvex)
 
 - **Clean junction cycle on 2tj57 (4 Dec).** Wipe MRs/issues + reset

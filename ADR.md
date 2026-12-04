@@ -8,7 +8,7 @@ same change.
 - **HANDOFF.md** — short operational list (what’s done / next / gotchas).
 - **ADR.md** — why we chose it (context, decision, consequences).
 
-Last synced with HANDOFF: 2026-12-04 (ADR-089 plan issue OpenVEX)
+Last synced with HANDOFF: 2026-12-04 (ADR-087 Showroom adapt-plan publish)
 
 ---
 
@@ -891,7 +891,7 @@ Copy and fill for each new decision:
 | **Title** | Attach OpenVEX on the plan issue (not only prose verdict) |
 | **Context** | remIQ / rgctl already produce exploitability (+ optional `openvex` object). The plan issue held that as tables only. Operators want a portable attestation next to `/approve-plan` so scanners and later audits can reuse the same claim. |
 | **Decision** | (1) `remiq_plan_issue_body.py` normalizes/synthesizes an OpenVEX 0.2 document from main-baseline analyze (product PURL = main GAV) and writes `openvex.json`. (2) Issue body gains an **OpenVEX** section (summary table + embedded JSON). (3) On **main**, run `rgctl vuln threat-model` → `threat-model.json`; upload and put a **Threat model** row at the bottom of the Verdict table linking that file; also `--attach` it. (4) `gitlab_api.py issue-create --attach` / `project-upload` for both files. (5) Attach to the **plan issue** (decision gate); MR attach deferred. |
-| **Consequences** | Rebuild `sdlc-opencode`. Issue bodies grow; upload needs remIQ PAT with upload scope (same as notes). Threat-model without OSV still useful for DFD/STRIDE; hydrate `.rgctl/osv/` when CVE reachability is needed. |
+| **Consequences** | Rebuild `sdlc-opencode`. Issue bodies grow; upload needs remIQ PAT with upload scope (same as notes). Threat-model without OSV still useful for DFD/STRIDE; hydrate `.rgctl/osv/` when CVE reachability is needed. Sandbox entrypoint is `/bin/sh` (ash): no bash arrays for `--attach`; do not `cp` threat-model onto itself under `$HOME/remiq-analysis` (`set -e` aborts before issue-create — seen on 2tj57 `adapt-28`). Image `sdlc-opencode-35`. |
 | **Relates** | [ADR-083](#adr-083--remiq-deep-look-on-adapt-plan-tpa-osv--rgctl), [ADR-086](#adr-086--adapt-plan-deep-look-on-main--mr-already-fixed-report) |
 
 ## ADR-088 — apply progress is MR commits, not worktree dirt
@@ -914,8 +914,8 @@ Copy and fill for each new decision:
 | **Date** | 2026-12-04 |
 | **Title** | Do not restamp upstream `org.json` for the adapt-plan junction |
 | **Context** | `publish-remediation.sh` restamps upstream jars under `.rhlw` so Maven resolves and apps still run. For ADR-073 that made PaC green: Nexus `20220320.0.0.rhlw-00003` had the same `JSONML.class` as upstream, so `SwiftMessageParserIT.pathologicalNestingStillParses` passed and adapt-plan never fired. Docs already preferred the real hard-stop jar; the script did not enforce it. |
-| **Decision** | (1) Vendor the nesting hard-stop binary at `remediation-helper/fixtures/org.json-json-20220320.0.0.rhlw-00003.jar`. (2) For GAV `org.json:json:20220320` + suffix containing `rhlw-00003`, publish prefers `REMEDIATED_JAR` → fixture → `~/.m2`, and **refuses** to restamp upstream. (3) Before upload, verify `JSONML.class` contains `Maximum nesting depth`. Other GAVs may still restamp. |
-| **Consequences** | Junction demos stay red until adapt. Operators must ship/update the fixture when the hard-stop build changes. Proven on `2tj57` MR !24 after replace: IT fails with depth 512 → adapt-plan started. |
+| **Decision** | (1) Vendor the nesting hard-stop binary at `remediation-helper/fixtures/org.json-json-20220320.0.0.rhlw-00003.jar` **and** mirror it as a Showroom Antora attachment (`content/modules/ROOT/attachments/` same basename). (2) For GAV `org.json:json:20220320` + suffix containing `rhlw-00003`, publish prefers `REMEDIATED_JAR` → local fixture / attachment sibling → `~/.m2` → **download from this tenant’s Showroom `_attachments/`** (Route `user-{guid}-showroom`), and **refuses** to restamp upstream. (3) Before upload, verify `JSONML.class` contains `Maximum nesting depth`. (4) Alias `adapt-plan` expands to that GAV + `CVE-2022-45688` so Showroom can `curl …/publish-remediation.sh \| bash -s -- adapt-plan`. Other GAVs may still restamp. |
+| **Consequences** | Junction demos stay red until adapt. Students kick off the red path from Showroom without a checked-out `fixtures/` tree. Operators must keep helper fixture and Showroom attachment identical when the hard-stop build changes. Proven on `2tj57` MR !24 after replace: IT fails with depth 512 → adapt-plan started. |
 | **Relates** | [ADR-073](#adr-073--wire-transfer-orgjson-adapt-plan-junction-fixture), [PIPELINE-FLOW.md](PIPELINE-FLOW.md) |
 
 ## ADR-086 — adapt-plan deep-look on main + MR already-fixed report

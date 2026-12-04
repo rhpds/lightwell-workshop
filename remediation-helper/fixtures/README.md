@@ -10,3 +10,9 @@ Chuck / Lightwell nesting hard-stop build for the adapt-plan junction
 `~/.m2` artifact is set) and verifies `JSONML.class` contains
 `Maximum nesting depth` before upload. Do **not** replace it with a
 restamped upstream `json-20220320.jar`.
+
+Showroom ships the same binary at
+`content/modules/ROOT/attachments/org.json-json-20220320.0.0.rhlw-00003.jar`
+so `curl …/publish-remediation.sh | bash -s -- adapt-plan` can download it
+from the tenant Showroom route when `fixtures/` is not on disk. Keep both
+copies identical when updating the hard-stop build.

@@ -340,6 +340,29 @@ The policy difference is the sentence you just read, not a second button. Both r
 +
 image::m3-hr-merge-app.png["The wire-transfer application running after the merge",link=_images/m3-hr-merge-app.png,window=_images]
 
+== When Validation Fails (adapt-plan)
+
+The high-risk `h2` bump stayed green. Publish the org.json nesting hard-stop instead and the same `wire-transfer-svc` path opens a remIQ plan before you can merge.
+
+. Run (same login as Module 2; the script pulls the hard-stop jar from Showroom attachments):
++
+[source,bash,role=execute,subs=attributes+]
+----
+curl -sSL https://showroom-{user}-showroom.{openshift_cluster_ingress_domain}/modules/_attachments/publish-remediation.sh \
+  | bash -s -- adapt-plan
+----
+
+. Confirm the coordinate `org.json:json:20220320.0.0.rhlw-00003` and wait for intake → Renovate MR → `build-pull-request` **Failed** (nesting IT).
+
+. On the Renovate MR, open the remIQ plan issue from the validation comment. Review Verdict, OpenVEX, and Tasks.
+
+. Choose one path:
++
+* On the **issue** (not the MR), comment `/approve-plan` — remIQ pushes adapt commits onto that same MR.
+* Or open the Dev Spaces link on the MR comment, fix `src/main` / `src/test` (not `pom.xml`), and push.
+
+. When PaC is green, merge the **one** Renovate MR (dependency bump + adaptations). Watch `build-push-to-main` and Argo as before.
+
 == Verify the Fix in TPA
 
 . Open https://tpa-{guid}.{openshift_cluster_ingress_domain}[Trusted Profile Analyzer^] and sign in with `{user}` / `{password}` if asked.
@@ -402,6 +425,7 @@ The incident closes when the application is running, not when the merge request 
 . Renovate opened a merge request that changes `pom.xml`.
 . `build-pull-request` tested the change, skipped `adapt` when the regression scan found no difference, and failed the run unless every measured row passed.
 . You merged `benefits-mgmt-app` and `wire-transfer-svc` yourself. `auto_approve` did not merge either request.
+. On the red org.json path, remIQ opened a plan issue; `/approve-plan` (or Dev Spaces) adapted the same Renovate MR before merge.
 . `build-push-to-main` built, signed, promoted, and waited until Argo CD was Synced and Healthy.
 . The child incident resolved on that healthy rollout. The parent resolved when it had no open children.
 
@@ -409,6 +433,7 @@ The incident closes when the application is running, not when the merge request 
 
 * *Scope* — intake asks TPA which applications contain the component.
 * *Evidence* — the validation table is filled by the pipeline before Merge is enabled.
+* *Red path* — a failed regression scan opens a remIQ plan; approval is on the issue, adapts land on the Renovate MR.
 * *A person merges* — the policy changes the recommended action. It does not click Merge.
 * *The ticket follows the rollout* — a green pipeline that never becomes a healthy deployment leaves the incident open.
 
