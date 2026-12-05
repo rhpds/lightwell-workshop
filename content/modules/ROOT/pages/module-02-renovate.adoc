@@ -210,11 +210,19 @@ image::tpa-rhlw-advisories.png[TPA Advisories showing the RHLW advisories for to
 
 . Click on one of the RHLW advisories, then click the *Vulnerabilities* tab. You will see the CVE that this remediation addresses. Click the CVE for details — severity, description, and affected versions.
 
-. Near the bottom under the *Related SBOMs* section, it shows every application whose SBOM contains the affected package, including `report-generator-app` (sort by date to see the most recent SBOM first). This is how TPA automatically flags vulnerable applications — it matches the OSV advisories against the SBOMs you have uploaded.
+. Near the bottom under the *Related SBOMs* section, it shows every application whose SBOM contains the affected package, in our case only the `report-generator-app` (if there are more applications/SBOMs affected by this CVE, these would also show up here). This is how TPA automatically flags vulnerable applications — it matches the OSV advisories against the SBOMs you have uploaded.
 +
 image::tpa-rhlw-related-sboms.png[TPA showing report-generator-app in the Related SBOMs tab,link=_images/tpa-rhlw-related-sboms.png,window=_images]
 
-. Click on the `report-generator-app` SBOM, then click the *Vulnerabilities* tab. This shows the full list of known vulnerabilities in the application — you should see well over 100 vulnerabilities. Take note of this number — after applying the Lightwell remediation, some of these will be resolved.
+. When you click on the number in the "Dependencies" column, it shows the exact dependency and version that is affected in this SBOM by this specific CVE.
++
+image::tpa-rhlw-related-sboms-dependency.png[TPA showing affected dependency in report-generator-app,link=_images/tpa-rhlw-related-sboms-dependency.png,window=_images]
+
+. Clicking on *Related Advisories* shows you all vulnerability data sources that TPA correlates - the CVE information (from the CVE.org https://github.com/CVEProject/cvelistV5[CVEList project^]) that describes the vulnerability, the OSV data (from the  https://github.com/github/advisory-database[GitHub advisory database^] including the package information and affected versions) - and the Lightwell OSV information marking the CVE as remediated in `tomcat-embed-core:9.0.83.rhlw-00001`.
++
+image::tpa-rhlw-related-advisories.png[TPA showing related advisories being correlated,link=_images/tpa-rhlw-related-advisories.png,window=_images]
+
+. Go back to the *Related SBOMs* section and click on the `report-generator-app` SBOM, then click the *Vulnerabilities* tab. This shows the full list of known vulnerabilities in the application — you should see well over 100 vulnerabilities. Take note of this number — after applying the Lightwell remediation, some of these will be resolved.
 +
 image::tpa-sbom-vulns-before.png[TPA showing the total vulnerability count for report-generator-app before remediation,link=_images/tpa-sbom-vulns-before.png,window=_images]
 
@@ -233,7 +241,7 @@ image::renovate-ui-log-mr-created.png[Renovate log showing MR created for the Li
 +
 NOTE: You may see package lookup failure warnings in the log for other dependencies. This is expected — the workshop's artifact manager only contains the remediation you just published, not the full Lightwell catalog. In production, the Lightwell registry would have remediations for many more packages.
 
-. Once the run completes, the UI updates to show the created merge request with the `[Lightwell]` prefix in the title. Click the small PR link to open the MR in GitLab (login with `{user}` and `{password}` if needed):
+. Once the run completes, the UI updates to show the created merge request with the `[Lightwell]` prefix in the title. Click the merge request link or the small PR link to open the MR in GitLab (login with `{user}` and `{password}` if needed). If you wait past a second scheduled run, the status will change from `created` to `unchanged` since the MR has been created but not acted on yet.
 +
 image::renovate-ui-pr-activity.png[PR activity showing the Lightwell remediation MR,link=_images/renovate-ui-pr-activity.png,window=_images]
 
@@ -247,12 +255,7 @@ image::gitlab-renovate-mr.png[Merge requests from Renovate Bot in GitLab,link=_i
 
 . Inspect the diff in the _Changes_ tab. You will see a single change in `pom.xml` — the `tomcat-embed-core` version bumped to the remediated build:
 +
-[source,diff]
-----
-         <artifactId>tomcat-embed-core</artifactId>
--        <version>9.0.83</version>
-+        <version>9.0.83.rhlw-00001</version>
-----
+image::gitlab-renovate-mr-changes.png[Merge requests diff from Renovate Bot in GitLab,link=_images/gitlab-renovate-mr-changes.png,window=_images]
 +
 This is the Lightwell pattern: the upstream version stays the same (`9.0.83`), and the `.rhlw-00001` suffix indicates this is a remediated rebuild that preserves API compatibility.
 +
