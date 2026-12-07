@@ -454,33 +454,89 @@ if [ -z "${TPA_TOKEN}" ]; then
 fi
 echo "OK"
 
-# Query TPA for existing vulnerabilities affecting this package
-VULN_RAW=$(curl -sk --max-time 60 -w '\n%{http_code}' \
-  "https://${TPA_HOST}/api/v3/vulnerability?q=${ARTIFACT_ID}&limit=100" \
-  -H "Authorization: Bearer ${TPA_TOKEN}" || true)
-VULN_CODE=$(printf '%s' "${VULN_RAW}" | tail -1)
-if [ "${VULN_CODE}" != "200" ]; then
-  # Previously this was piped straight into python with 2>/dev/null, so an
-  # unreachable or erroring TPA killed the script on pipefail with no output
-  # at all. Say what happened instead.
-  echo ""
-  echo "  ERROR: TPA vulnerability query returned HTTP ${VULN_CODE:-000}"
-  echo "  URL: https://${TPA_HOST}/api/v3/vulnerability"
-  echo "  The Nexus upload above succeeded; only advisory publication is affected."
-  exit 1
+# Query TPA for existing vulnerabilities affecting this package.
+#
+# Strategy (most precise first):
+#   1. POST /api/v3/vulnerability/analyze with the full purl — queries by
+#      package identity, not text matching. Returns every CVE that TPA has
+#      linked to this exact package version.
+#   2. GET  /api/v3/vulnerability?q=<artifactId> — free-text title search.
+#   3. GET  /api/v3/vulnerability?q=<description> — retry with product name.
+
+PURL="pkg:maven/${GROUP_ID}/${ARTIFACT_ID}@${BASE_VERSION}"
+CVE_META_FILE=$(mktemp)
+echo "  Querying by purl: ${PURL}"
+ANALYZE_RAW=$(curl -sk --max-time 60 -w '\n%{http_code}' -X POST \
+  "https://${TPA_HOST}/api/v3/vulnerability/analyze" \
+  -H "Authorization: Bearer ${TPA_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d "{\"purls\":[\"${PURL}\"]}" || true)
+ANALYZE_CODE=$(printf '%s' "${ANALYZE_RAW}" | tail -1)
+if [ "${ANALYZE_CODE}" = "200" ]; then
+  VULN_IDS=$(printf '%s' "${ANALYZE_RAW}" | sed '$d' | python3 -c "
+import sys, json
+data = json.load(sys.stdin)
+meta = {}
+for key, val in data.items():
+    ids = []
+    for v in val.get('details', []):
+        cve = v.get('identifier', '')
+        if not cve.startswith('CVE-'):
+            continue
+        ids.append(cve)
+        best_score = None
+        best_severity = ''
+        for ps in v.get('purl_statuses', []):
+            adv_id = (ps.get('advisory') or {}).get('identifier', '')
+            if adv_id.startswith('RHLW-'):
+                continue
+            for s in sorted(ps.get('scores', []), key=lambda x: x.get('type',''), reverse=True):
+                if s.get('value') is not None:
+                    best_score = s['value']
+                    best_severity = s.get('severity', '')
+                    break
+            if best_score is not None:
+                break
+        meta[cve] = {
+            'title': (v.get('title') or '')[:80],
+            'severity': best_severity,
+            'score': best_score,
+        }
+    print(' '.join(ids))
+    break
+with open('${CVE_META_FILE}', 'w') as f:
+    json.dump(meta, f)
+")
+  if [ -n "${VULN_IDS}" ]; then
+    echo "  Found CVEs via purl analyze"
+  fi
 fi
-VULN_IDS=$(printf '%s' "${VULN_RAW}" | sed '$d' | python3 -c "
+
+if [ -z "${VULN_IDS:-}" ]; then
+  echo "  No results from purl analyze — falling back to title search on '${ARTIFACT_ID}'..."
+  VULN_RAW=$(curl -sk --max-time 60 -w '\n%{http_code}' \
+    "https://${TPA_HOST}/api/v3/vulnerability?q=${ARTIFACT_ID}&limit=100" \
+    -H "Authorization: Bearer ${TPA_TOKEN}" || true)
+  VULN_CODE=$(printf '%s' "${VULN_RAW}" | tail -1)
+  if [ "${VULN_CODE}" != "200" ]; then
+    echo ""
+    echo "  ERROR: TPA vulnerability query returned HTTP ${VULN_CODE:-000}"
+    echo "  URL: https://${TPA_HOST}/api/v3/vulnerability"
+    echo "  The Nexus upload above succeeded; only advisory publication is affected."
+    exit 1
+  fi
+  VULN_IDS=$(printf '%s' "${VULN_RAW}" | sed '$d' | python3 -c "
 import sys, json
 data = json.load(sys.stdin)
 ids = [v['identifier'] for v in data.get('items', []) if v.get('identifier','').startswith('CVE-')]
-print(' '.join(ids[:10]))
+print(' '.join(ids))
 ")
+fi
 
 # TPA free-text search matches the advisory's product name, not the Maven
 # artifactId, so hyphenated ids miss: 'commons-text' returns nothing while
-# 'Apache Commons Text' returns CVE-2022-42889. 'h2' and 'jackson-databind'
-# happen to appear verbatim in their advisories, which is why this was not
-# noticed earlier. Retry with the human-readable DESCRIPTION before giving up.
+# 'Apache Commons Text' returns CVE-2022-42889. Retry with the human-readable
+# DESCRIPTION before giving up.
 if [ -z "${VULN_IDS}" ] && [ -n "${DESCRIPTION}" ] \
    && [ "${DESCRIPTION}" != "Lightwell-remediated build" ]; then
   echo "  No match on '${ARTIFACT_ID}' — retrying as '${DESCRIPTION}'..."
@@ -493,7 +549,7 @@ if [ -z "${VULN_IDS}" ] && [ -n "${DESCRIPTION}" ] \
 import sys, json
 data = json.load(sys.stdin)
 ids = [v['identifier'] for v in data.get('items', []) if v.get('identifier','').startswith('CVE-')]
-print(' '.join(ids[:10]))
+print(' '.join(ids))
 ")
   fi
 fi
@@ -518,10 +574,9 @@ if [ -z "${VULN_IDS}" ]; then
   exit 0
 fi
 
-# Convert to array and pick up to 3
+# Convert to array — no cap; publish advisories for every CVE TPA knows about.
 read -ra CVE_ARRAY <<< "${VULN_IDS}"
 CVE_COUNT=${#CVE_ARRAY[@]}
-if [ "${CVE_COUNT}" -gt 3 ]; then CVE_COUNT=3; fi
 
 NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 GAV_HASH=$(echo -n "${GAV}" | sha256sum | cut -c1-10)
@@ -532,6 +587,18 @@ echo ""
 echo ""
 echo "--- Publishing Lightwell OSV advisories ---"
 echo "  (GHSA/OSV enrichment + curated sinks when known)"
+echo ""
+
+TERM_WIDTH=$(tput cols 2>/dev/null || echo 120)
+FIXED_COLS=55
+TITLE_WIDTH=$((TERM_WIDTH - FIXED_COLS))
+if [ "${TITLE_WIDTH}" -lt 20 ]; then TITLE_WIDTH=20; fi
+
+printf "  %-18s %-16s %-15s %s\n" "ADVISORY" "CVE" "CVSS" "TITLE"
+printf "  %-18s %-16s %-15s %s\n" "──────────────────" "────────────────" "───────────────" "$(printf '%*s' "${TITLE_WIDTH}" '' | tr ' ' '─')"
+
+PUBLISHED=0
+SKIPPED=0
 
 # Write the embedded builder once per run when the sibling module is absent
 # (curl|bash lab path). Keep in sync with build-osv-advisory.py.
@@ -821,7 +888,24 @@ for i in $(seq 0 $((CVE_COUNT - 1))); do
   # query-tpa.yml match on it. Builder also pulls GHSA severity/aliases/refs
   # and curated sinks (e.g. org.json JSONML) for rgctl deep-look.
 
-  echo -n "  ${ADV_ID} (${CVE_ID}): building... "
+  # Look up CVSS and title from the metadata captured during the purl query
+  CVE_INFO=$(python3 -c "
+import json, sys
+try:
+    with open('${CVE_META_FILE}') as f:
+        meta = json.load(f)
+    info = meta.get('${CVE_ID}', {})
+    sev = info.get('severity', '')
+    score = info.get('score')
+    score_s = ('%.1f' % score) if score else '—'
+    label = '%s (%s)' % (sev.capitalize(), score_s) if sev else score_s
+    print(label + '\t' + info.get('title', ''))
+except Exception:
+    print('—\t')
+" 2>/dev/null || echo "—	")
+  CVE_CVSS=$(printf '%s' "${CVE_INFO}" | cut -f1)
+  CVE_TITLE=$(printf '%s' "${CVE_INFO}" | cut -f2-)
+
   if ! build_osv_advisory \
       --out "${OSV_FILE}" \
       --adv-id "${ADV_ID}" \
@@ -833,25 +917,33 @@ for i in $(seq 0 $((CVE_COUNT - 1))); do
       --description "${DESCRIPTION}" \
       --published "${NOW}" \
       --modified "${NOW}"; then
-    echo "FAILED (builder)"
+    if [ ${#CVE_TITLE} -gt ${TITLE_WIDTH} ]; then CVE_TITLE="${CVE_TITLE:0:$((TITLE_WIDTH - 3))}..."; fi
+    printf "  %-18s %-16s %-15s %s\n" "${ADV_ID}" "${CVE_ID}" "(build fail)" "${CVE_TITLE}"
+    SKIPPED=$((SKIPPED + 1))
     rm -f "${OSV_FILE}"
     continue
   fi
 
-  echo -n "POST "
   HTTP=$(curl -sk -X POST "https://${TPA_HOST}/api/v3/advisory" \
     -H "Authorization: Bearer ${TPA_TOKEN}" \
     -H "Content-Type: application/json" \
     --data-binary @"${OSV_FILE}" -o /dev/null -w "%{http_code}")
   # Re-publish after enrichment: same RHLW id may already exist — try PUT.
   if [ "${HTTP}" = "409" ] || [ "${HTTP}" = "400" ]; then
-    echo -n "(${HTTP}) PUT "
     HTTP=$(curl -sk -X PUT "https://${TPA_HOST}/api/v3/advisory/${ADV_ID}" \
       -H "Authorization: Bearer ${TPA_TOKEN}" \
       -H "Content-Type: application/json" \
       --data-binary @"${OSV_FILE}" -o /dev/null -w "%{http_code}" || true)
   fi
-  echo "HTTP ${HTTP}"
+
+  if [ ${#CVE_TITLE} -gt ${TITLE_WIDTH} ]; then CVE_TITLE="${CVE_TITLE:0:$((TITLE_WIDTH - 3))}..."; fi
+  if [ "${HTTP}" = "201" ] || [ "${HTTP}" = "200" ]; then
+    printf "  %-18s %-16s %-15s %s\n" "${ADV_ID}" "${CVE_ID}" "${CVE_CVSS}" "${CVE_TITLE}"
+    PUBLISHED=$((PUBLISHED + 1))
+  else
+    printf "  %-18s %-16s %-15s %s\n" "${ADV_ID}" "${CVE_ID}" "HTTP ${HTTP}" "(failed)"
+    SKIPPED=$((SKIPPED + 1))
+  fi
 
   rm -f "${OSV_FILE}"
 done
@@ -859,6 +951,7 @@ done
 if [ -n "${EMBED_BUILDER}" ]; then
   rm -f "${EMBED_BUILDER}"
 fi
+rm -f "${CVE_META_FILE}"
 
 # --- Backport brief (library-level; ADR-091) ---------------------------------
 # One brief per Lightwell GAV, stored in build-{guid} ConfigMap
@@ -1008,7 +1101,7 @@ echo ""
 echo "  Nexus:  ${GROUP_ID}:${ARTIFACT_ID}:${RHLW_VERSION}"
 echo "          https://${NEXUS_HOST}/repository/${REPO}"
 echo ""
-echo "  TPA:    ${CVE_COUNT} advisories published"
+echo "  TPA:    ${PUBLISHED} advisories published, ${SKIPPED} failed"
 echo "          https://${TPA_HOST}"
 echo ""
 echo "  Brief:  ${BRIEF_NS}/${BRIEF_CM} → ${BRIEF_KEY}"
