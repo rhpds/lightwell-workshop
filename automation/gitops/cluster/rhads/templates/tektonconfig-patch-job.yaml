@@ -158,7 +158,7 @@ spec:
               # misses. Point all templates at the cluster console PipelineRun deep-links.
               DOMAIN="{{ .Values.deployer.domain }}"
               CONSOLE="https://console-openshift-console.${DOMAIN}"
-              # Helm must not expand PaC {{ namespace}} / {{ pr }} / {{ task }} placeholders.
+              # Helm must not expand PaC namespace / pr / task placeholders.
               NS_T='{{`{{ namespace }}`}}'
               PR_T='{{`{{ pr }}`}}'
               TASK_T='{{`{{ task }}`}}'
