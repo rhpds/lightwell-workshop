@@ -1,8 +1,6 @@
 {{- if and .Values.build.enabled .Values.sdlc.enabled (.Values.sdlc.adaptPlan.enabled | default true) (.Values.sdlc.adaptPlan.devspaces.enabled | default true) }}
 # Per-tenant Dev Spaces materials for adapt-plan / ADR-077.
-# Default ns is user-{guid}-devspaces (Che-managed) — do not create it.
-{{- $dsNs := include "bootstrap-tenant.devspacesNamespace" . -}}
-{{- if not (hasPrefix "user-" $dsNs) }}
+{{- $dsNs := include "bootstrap-tenant.devspacesNamespace" . }}
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -11,9 +9,8 @@ metadata:
     app.kubernetes.io/part-of: lightwell-adapt-plan
     lightwell.guid: {{ .Values.guid | quote }}
   annotations:
-    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/sync-wave: "0"
 ---
-{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
