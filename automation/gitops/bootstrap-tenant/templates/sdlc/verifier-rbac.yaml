@@ -17,14 +17,15 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "2"
 ---
-# Tenant jobs copy the GitLab root PAT into this namespace.
+# Tenant jobs copy the GitLab root PAT and remiq-agent PAT into this namespace.
+# Wave 0 so the RBAC is ready before create-gitlab-tenant (wave 1).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: lightwell-sync-gitlab-pat-{{ .Values.guid }}
   namespace: {{ include "bootstrap-tenant.sdlcNamespace" . }}
   annotations:
-    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/sync-wave: "0"
 rules:
   - apiGroups: [""]
     resources: ["secrets"]
@@ -42,7 +43,7 @@ metadata:
   name: lightwell-sync-gitlab-pat-{{ .Values.guid }}
   namespace: {{ include "bootstrap-tenant.sdlcNamespace" . }}
   annotations:
-    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/sync-wave: "0"
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
