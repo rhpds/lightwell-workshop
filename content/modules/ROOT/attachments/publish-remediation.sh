@@ -221,9 +221,10 @@ fetch_showroom_fixture() {
     url="${FIXTURE_URL}"
   else
     host="${SHOWROOM_HOST:-}"
-    if [ -z "${host}" ]; then
-      host=$(oc get route showroom -n "user-${GUID}-showroom" \
-        -o jsonpath='{.spec.host}' 2>/dev/null || true)
+    if [ -z "${host}" ] && [ -n "${NEXUS_HOST:-}" ]; then
+      local domain
+      domain=$(echo "${NEXUS_HOST}" | sed 's/^[^.]*\.//')
+      host="showroom-${NAMESPACE:-user-${GUID}-showroom}.${domain}"
     fi
     if [ -z "${host}" ]; then
       return 1
