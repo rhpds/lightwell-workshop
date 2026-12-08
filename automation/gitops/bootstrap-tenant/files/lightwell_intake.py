@@ -286,7 +286,7 @@ def renovate_job(
                                     "valueFrom": {
                                         "secretKeyRef": {
                                             "name": "renovate-token",
-                                            "key": "token",
+                                            "key": "RENOVATE_TOKEN",
                                         }
                                     },
                                 },
