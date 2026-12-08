@@ -260,22 +260,47 @@ def renovate_job(
         raise RuntimeError("Renovate config still points at the upstream registry")
     slug = re.sub(r"[^a-z0-9-]", "-", app.lower()).strip("-")[:40]
     return {
-        "apiVersion": "renovate-operator.mogenius.com/v1alpha1",
-        "kind": "RenovateJob",
+        "apiVersion": "batch/v1",
+        "kind": "Job",
         "metadata": {
             "name": f"lw-{slug}",
             "namespace": namespace,
             "annotations": {"lightwell.intake/gav": gav},
         },
         "spec": {
-            "schedule": "*/5 * * * *",
-            "parallelism": 1,
-            "secretRef": "renovate-token",
-            "serviceAccount": {"name": "renovate-runner"},
-            "provider": {"name": "gitlab", "endpoint": gitlab_endpoint},
-            "discoveryFilters": [f"{gitlab_group}/{app}"],
-            "image": "ghcr.io/renovatebot/renovate:44.145.1",
-            "renovateConfig": {"fileName": "config.json", "inline": encoded},
+            "backoffLimit": 2,
+            "ttlSecondsAfterFinished": 300,
+            "template": {
+                "spec": {
+                    "serviceAccountName": "renovate-runner",
+                    "restartPolicy": "Never",
+                    "containers": [
+                        {
+                            "name": "renovate",
+                            "image": "ghcr.io/renovatebot/renovate:44.145.1",
+                            "env": [
+                                {"name": "RENOVATE_PLATFORM", "value": "gitlab"},
+                                {"name": "RENOVATE_ENDPOINT", "value": gitlab_endpoint},
+                                {
+                                    "name": "RENOVATE_TOKEN",
+                                    "valueFrom": {
+                                        "secretKeyRef": {
+                                            "name": "renovate-token",
+                                            "key": "token",
+                                        }
+                                    },
+                                },
+                                {
+                                    "name": "RENOVATE_REPOSITORIES",
+                                    "value": json.dumps([f"{gitlab_group}/{app}"]),
+                                },
+                                {"name": "RENOVATE_CONFIG", "value": encoded},
+                                {"name": "LOG_LEVEL", "value": "info"},
+                            ],
+                        }
+                    ],
+                },
+            },
         },
     }
 
@@ -669,18 +694,22 @@ def kube_secret(namespace: str, name: str, key: str) -> str:
 
 
 def kube_apply_renovate_job(manifest: dict) -> None:
+    """Create a one-shot Renovate Job. Deletes any existing Job with the same
+    name first (Jobs are immutable once created)."""
     ns = manifest["metadata"]["namespace"]
     name = manifest["metadata"]["name"]
     base = os.environ.get("KUBERNETES_API", "https://kubernetes.default.svc")
-    root = f"{base}/apis/renovate-operator.mogenius.com/v1alpha1/namespaces/{ns}/renovatejobs"
-    status, existing = _kube("GET", f"{root}/{name}")
-    method, url = ("POST", root)
+    root = f"{base}/apis/batch/v1/namespaces/{ns}/jobs"
+    # Delete existing Job if present (Jobs are immutable; can't PUT).
+    status, _ = _kube("GET", f"{root}/{name}")
     if status == 200:
-        manifest.setdefault("metadata", {})["resourceVersion"] = json.loads(existing)["metadata"]["resourceVersion"]
-        method, url = "PUT", f"{root}/{name}"
-    applied, detail = _kube(method, url, manifest)
+        _kube("DELETE", f"{root}/{name}", {"propagationPolicy": "Background"})
+        print(f"  deleted existing Job {ns}/{name}")
+        import time
+        time.sleep(2)
+    applied, detail = _kube("POST", root, manifest)
     if applied not in (200, 201):
-        raise RuntimeError(f"RenovateJob apply failed: HTTP {applied} {detail}")
+        raise RuntimeError(f"Renovate Job create failed: HTTP {applied} {detail}")
 
 
 def kube_write_snow_map(

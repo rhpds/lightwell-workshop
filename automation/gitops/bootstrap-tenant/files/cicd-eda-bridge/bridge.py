@@ -63,10 +63,6 @@ DEPLOY_GITLAB_PATH = os.environ.get(
 SNOW_MAP_NAME = os.environ.get("SNOW_MAP_NAME", "lightwell-snow-map")
 BRIEF_CM_NAME = os.environ.get("BRIEF_CM_NAME", "lightwell-backport-briefs")
 RENOVATE_NS = os.environ.get("RENOVATE_NAMESPACE", f"user-{GUID}-renovate")
-RENOVATE_API = (
-    "/apis/renovate-operator.mogenius.com/v1alpha1"
-    f"/namespaces/{RENOVATE_NS}/renovatejobs"
-)
 
 _PROMOTE_RE = re.compile(r"promote\s+([a-z0-9][a-z0-9-]*)\s+to\s+", re.I)
 _MARKER_RE = re.compile(
@@ -515,7 +511,7 @@ def scan_merged_mrs() -> None:
                         f"Child {child}: MR !{iid} merged for `{path}`.",
                     )
             if is_lightwell_renovate_mr(mr):
-                delete_renovate_job(renovate_job_name_for_path(path))
+                print(f"Lightwell MR merged for {path}")
             closed = close_plan_issues_for_project(path, int(iid))
             if closed:
                 print(f"closed {closed} plan issue(s) for {path}!{iid}")
@@ -523,11 +519,6 @@ def scan_merged_mrs() -> None:
 
 def app_slug(app: str) -> str:
     return re.sub(r"[^a-z0-9-]", "-", app.lower()).strip("-")[:40]
-
-
-def renovate_job_name_for_path(gitlab_path: str) -> str:
-    app = gitlab_path.rsplit("/", 1)[-1] if gitlab_path else ""
-    return f"lw-{app_slug(app)}"
 
 
 def is_lightwell_renovate_mr(mr: dict[str, Any]) -> bool:
@@ -542,19 +533,6 @@ def is_lightwell_renovate_mr(mr: dict[str, Any]) -> bool:
     return "renovate" in author
 
 
-def delete_renovate_job(name: str) -> bool:
-    """Delete intake RenovateJob. True if deleted or already gone."""
-    if not RENOVATE_NS or not name:
-        return False
-    code, body = k8s_request("DELETE", f"{RENOVATE_API}/{name}")
-    if code in (200, 202):
-        print(f"deleted RenovateJob {RENOVATE_NS}/{name}")
-        return True
-    if code == 404:
-        print(f"RenovateJob {RENOVATE_NS}/{name} already gone")
-        return True
-    print(f"WARN: delete RenovateJob {RENOVATE_NS}/{name}: HTTP {code} {body}")
-    return False
 
 
 def _list_lightwell_mrs(path: str, state: str, per_page: int = 20) -> list[dict]:
@@ -573,18 +551,16 @@ def _list_lightwell_mrs(path: str, state: str, per_page: int = 20) -> list[dict]
 
 
 def scan_open_mrs_kill_renovate() -> None:
-    """Once Renovate opened a Lightwell MR, stop the scheduled RenovateJob (ADR-092).
+    """Track opened Lightwell MRs (ADR-092).
 
-    Only act on *opened* MRs. Do not delete on "any historical merged MR" —
-    that races a fresh intake job for the next GAV (seen on 8qwsl rhlw-00004:
-    job deleted before Renovate could open). Merge-time cleanup lives in
-    scan_merged_mrs for newly observed merges only.
+    One-shot Renovate Jobs self-clean via ttlSecondsAfterFinished, so there
+    is no RenovateJob CR to delete. This function still tracks opened MRs
+    so the bridge knows which MRs are Lightwell-originated.
     """
     token = gitlab_token()
-    if not GITLAB_URL or not token or not RENOVATE_NS:
+    if not GITLAB_URL or not token:
         return
     for path in APP_PATHS:
-        job = renovate_job_name_for_path(path)
         opened = _list_lightwell_mrs(path, "opened")
         for mr in opened:
             iid = mr.get("iid")
@@ -593,10 +569,7 @@ def scan_open_mrs_kill_renovate() -> None:
                 continue
             _opened_mr_seen.add(key)
             title = (mr.get("title") or "")[:80]
-            print(
-                f"open Lightwell MR {path}!{iid} ({title}) — clearing RenovateJob {job}"
-            )
-            delete_renovate_job(job)
+            print(f"open Lightwell MR {path}!{iid} ({title})")
             break
 
 
