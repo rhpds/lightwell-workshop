@@ -8,7 +8,7 @@ same change.
 - **HANDOFF.md** — short operational list (what’s done / next / gotchas).
 - **ADR.md** — why we chose it (context, decision, consequences).
 
-Last synced with HANDOFF: 2026-12-04 (ADR-093 multi-step intake + brief)
+Last synced with HANDOFF: 2026-12-08 (ADR-098 one-shot Renovate Job)
 
 ---
 
@@ -1125,3 +1125,58 @@ Copy and fill for each new decision:
 | Sandbox agent traces in cluster Tempo; tenant only exports | ADR-066 |
 | TPA package search stays inside the 60s blast-radius client | ADR-068 |
 | Module 3 procedural restructure (pending verification) | ADR-065 |
+| V2 provisioning fixes (Helm comment, RBAC wave, heredoc, devspaces ns) | ADR-094 |
+| Purl API for CVE discovery + Showroom host derivation | ADR-095 |
+| Idempotent create-gitlab-tenant (skip if repo has commits) | ADR-096 |
+| Snow parent/child UI + attachments API | ADR-097 |
+| One-shot Renovate Job for intake (batch/v1 instead of CronJob) | ADR-098 |
+
+## ADR-094 — V2 provisioning fixes
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-07 |
+| **Title** | Fix four provisioning blockers on V2 clusters |
+| **Context** | (1) rhads chart failed to render — a Helm comment contained `{{ namespace }}` which Helm parsed as a template expression. (2) `create-gitlab-tenant` (wave 1) wrote the remiq-agent PAT to `sdlc-{guid}` but the namespace and RBAC were at wave 2. (3) DevSpaces namespace was conditionally skipped for `user-` prefixed names but RBAC resources targeted it. (4) Devfile rewriter used a bash heredoc (`<<'PY'`) inside a YAML block scalar where the closing delimiter couldn't be at column 0. |
+| **Decision** | (1) Remove `{{ }}` from the comment text. (2) Move sdlc namespace + Role/RoleBinding to wave 0. (3) Always create the devspaces namespace at wave 0. (4) Replace heredoc with single-line `python3 -c`. |
+| **Consequences** | All four fixes are non-breaking. Existing clusters need a re-sync to pick them up. |
+
+## ADR-095 — Purl API and Showroom host derivation
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-07 |
+| **Title** | Use TPA purl API for CVE discovery; derive Showroom host from Nexus domain |
+| **Context** | (1) `publish-remediation.sh` used free-text TPA search which missed packages whose titles differ from artifactId. (2) The org.json adapt-plan junction needs the real remediated JAR from Showroom, but `oc get route` fails because the tenant user lacks RBAC on the showroom namespace. |
+| **Decision** | (1) Primary CVE query via `POST /api/v3/vulnerability/analyze` with purl, falling back to free-text. Captures CVSS/title metadata. Removed `[:10]` and `> 3` advisory limits. Table-formatted output. (2) Derive apps domain from `NEXUS_HOST` (strip first DNS label), construct Showroom URL as `showroom-${NAMESPACE}.${domain}`. |
+| **Consequences** | Purl query is more precise. No RBAC needed for Showroom host discovery. |
+
+## ADR-096 — Idempotent create-gitlab-tenant
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-07 |
+| **Title** | Skip GitLab repo seed when the repo already has commits |
+| **Context** | Every push to `v2-main` triggers an ArgoCD re-sync which re-runs `create-gitlab-tenant` (BeforeHookCreation hook). The job force-pushes the GitHub source, overwriting merged MRs and seed commits (.build-trigger, policy.json), causing open Renovate MRs to conflict. |
+| **Decision** | Before cloning, check `GET /api/v4/projects/{id}/repository/commits?ref_name=main&per_page=1`. If the repo has commits, print "already seeded — skipping" and return 0. |
+| **Consequences** | First provisioning still works (repo starts empty). Re-syncs during development no longer corrupt tenant repos. The `.build-trigger` job already had its own idempotency check. |
+
+## ADR-097 — Snow parent/child UI and attachments
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-03 |
+| **Title** | Add parent/child incident grouping and file attachments to Snow mock |
+| **Context** | The Snow UI showed a flat incident list. Lightwell creates parent/child relationships (one parent per remediation GAV, one child per affected app). The relationship was invisible in the UI. Additionally, adapt-plan needs to attach backport briefs to tickets. |
+| **Decision** | (1) Expandable parent/child grouping with triangle expanders, indented child cells, blue stripe, persisted expand state. (2) Parent/child links with truncated descriptions in detail view. (3) Attachment API (POST multipart or JSON base64, GET list, GET download). (4) `formatInlineMd` extended for relative path links. (5) `In Progress` added to `OPEN_STATES`. |
+| **Consequences** | UI shows the remediation hierarchy clearly. Agents can attach analysis reports to tickets. |
+
+## ADR-098 — One-shot Renovate Job for intake
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-08 |
+| **Title** | Replace RenovateJob CR with a plain batch/v1 Job for intake-created MRs |
+| **Context** | The intake created a `RenovateJob` CR (operator-managed CronJob) for each affected app. This required waiting up to 5 minutes for the next cron tick, and the bridge had to poll GitLab for the MR and then delete the CR. The operator dependency added complexity. |
+| **Decision** | `renovate_job()` returns a `batch/v1 Job` with the same Renovate image and config. `ttlSecondsAfterFinished: 300` auto-cleans. `kube_apply_renovate_job()` uses the Jobs API (delete-then-create since Jobs are immutable). Bridge no longer deletes `RenovateJob` CRs — dead code removed. RBAC: `create`/`delete` added to `batch/jobs` in `renovatejob-manager` Role. Secret key: `RENOVATE_TOKEN` (not `token`). |
+| **Consequences** | MR opens within seconds (no cron wait). No operator dependency for intake path. Module 2's cron RenovateJob still uses the operator (for the Renovate UI demo). The bridge's `scan_open_mrs_kill_renovate` is now tracking-only. |

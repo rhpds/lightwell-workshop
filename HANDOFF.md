@@ -8,7 +8,7 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
-Last updated: 2026-12-04 (ADR-093 multi-step intake + brief)
+Last updated: 2026-12-08 (ADR-098 one-shot Renovate Job)
 
 ## Where the pieces live
 
@@ -24,6 +24,47 @@ Last updated: 2026-12-04 (ADR-093 multi-step intake + brief)
 | PR failure adapt-plan (plan issue → `/approve-plan` on issue → push onto Renovate MR; Dev Spaces on re-fail) | OpenSpec [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/) · [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction) · [ADR-082](ADR.md#adr-082--one-mr-adapt-plan-approve-on-issue) · [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure) · E2E `qa-automation/test-adapt-plan-flow.sh` · agent/runner in `rhpds/lw-sdlc-opencode` |
 
 ## Recently done
+
+- **One-shot Renovate Job (8 Dec, ADR-098).** Intake now creates a
+  `batch/v1 Job` instead of a `RenovateJob` CR. Fires immediately (no
+  cron wait), self-cleans via `ttlSecondsAfterFinished: 300`. Bridge no
+  longer deletes `RenovateJob` CRs — dead code removed (`delete_renovate_job`,
+  `RENOVATE_API`, `renovate_job_name_for_path`). RBAC: added `create`/`delete`
+  to `batch/jobs` in `renovatejob-manager` Role. Secret key is `RENOVATE_TOKEN`
+  (not `token`). Module 2's cron RenovateJob still uses the operator.
+  → [ADR-098](ADR.md#adr-098--one-shot-renovate-job-for-intake)
+
+- **Module 3 content de-Renovated (8 Dec).** Replaced "RenovateJob",
+  "Renovate opens", "Renovate merge request" with platform-neutral language.
+  Remaining `renovate` references are the `policy.json` owner value.
+
+- **Module 2 switched to tomcat-embed-core (8 Dec).** `jackson-databind`
+  caused Module 3 crosstalk (wire-transfer-svc also uses it). Module 2
+  now publishes `org.apache.tomcat.embed:tomcat-embed-core:9.0.83.rhlw-00001`
+  targeting only `report-generator-app`.
+
+- **Snow parent/child UI (3 Dec).** Expandable parent/child grouping in
+  the incident list with triangle expanders, indented child cells, blue
+  stripe, persist state. Detail view shows parent/child links with
+  truncated descriptions. Attachments API (upload/download/list).
+  → [ADR-097](ADR.md#adr-097--snow-parent-child-ui-and-attachments)
+
+- **Idempotent seed (7 Dec, ADR-096).** `create-gitlab-tenant` checks if
+  the GitLab repo already has commits and skips the clone/force-push.
+  Prevents re-syncs from overwriting merged MRs and causing conflicts.
+  → [ADR-096](ADR.md#adr-096--idempotent-create-gitlab-tenant)
+
+- **publish-remediation.sh fixes (7 Dec, ADR-095).** Purl API for CVE
+  discovery (falls back to free-text). Table-formatted advisory output.
+  Removed CVE/OSV count limits. Showroom host derived from NEXUS_HOST
+  domain (tenant user can't `oc get route` in showroom namespace).
+  → [ADR-095](ADR.md#adr-095--purl-api-and-showroom-host-derivation)
+
+- **Helm/RBAC fixes for V2 provisioning (7 Dec, ADR-094).** rhads chart
+  broken by `{{ namespace }}` in a comment. sdlc namespace + RBAC moved
+  to wave 0 for remiq-agent PAT. DevSpaces namespace always created.
+  Python heredoc in devfile rewriter replaced with inline `python3 -c`.
+  → [ADR-094](ADR.md#adr-094--v2-provisioning-fixes)
 
 - **Multi-step intake + intake brief (4 Dec, ADR-093).** `lightwell-intake`
   is five tasks with shared workspace logs; `generate-brief` builds/attaches
