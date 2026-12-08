@@ -58,6 +58,30 @@ gitlab:
         remediation_owner: renovate
         riskClass: LOW
         riskRationale: Internal reporting tool — no regulated data
+    - name: wire-transfer-audit
+      sourceRepo: https://github.com/redhat-ads-tech/wire-transfer-audit.git
+      sourceRef: v2-main
+      policy:
+        remediation_owner: platform
+        approval: auto_approve
+        riskClass: LOW
+        riskRationale: Internal audit logging service
+    - name: wire-transfer-notify
+      sourceRepo: https://github.com/redhat-ads-tech/wire-transfer-notify.git
+      sourceRef: v2-main
+      policy:
+        remediation_owner: platform
+        approval: auto_approve
+        riskClass: LOW
+        riskRationale: Internal notification dispatch service
+    - name: wire-transfer-compliance
+      sourceRepo: https://github.com/redhat-ads-tech/wire-transfer-compliance.git
+      sourceRef: v2-main
+      policy:
+        remediation_owner: platform
+        approval: auto_approve
+        riskClass: LOW
+        riskRationale: Internal regulatory compliance service
 
 keycloak:
   url: "" # default https://sso.{deployer.domain}
@@ -257,3 +281,4 @@ apps:
   enabled: true
   imageTag: latest
   repoURL: https://github.com/redhat-ads-tech/acme-deployment.git
+  sourceRef: v2-main

@@ -8,7 +8,7 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
-Last updated: 2026-12-08 (ADR-098 one-shot Renovate Job)
+Last updated: 2026-12-08 (ADR-099 multi-app org.json blast radius)
 
 ## Where the pieces live
 
@@ -24,6 +24,19 @@ Last updated: 2026-12-08 (ADR-098 one-shot Renovate Job)
 | PR failure adapt-plan (plan issue → `/approve-plan` on issue → push onto Renovate MR; Dev Spaces on re-fail) | OpenSpec [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/) · [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction) · [ADR-082](ADR.md#adr-082--one-mr-adapt-plan-approve-on-issue) · [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure) · E2E `qa-automation/test-adapt-plan-flow.sh` · agent/runner in `rhpds/lw-sdlc-opencode` |
 
 ## Recently done
+
+- **Multi-app org.json blast radius (8 Dec, ADR-099).** Three new
+  Quarkus 3.40.1 apps (`wire-transfer-audit`, `wire-transfer-notify`,
+  `wire-transfer-compliance`) added to `appSeeds`. All use
+  `org.json:json:20220320`; tests pass with both original and
+  remediated jar (no deep nesting). Intake blast radius correctly finds
+  4 affected apps, opens Snow children + one-shot Renovate Jobs for
+  each. Three go green (auto_approve/LOW), wire-transfer-svc goes red
+  (adapt-plan). GitHub repos at `redhat-ads-tech/*` with `main` +
+  `v2-main` branches. `acme-deployment` updated with 3 new entries.
+  PaC `build-pull-request.yaml` git safe.directory fix applied to all
+  6 app repos.
+  → [ADR-099](ADR.md#adr-099--multi-app-orgjson-blast-radius)
 
 - **One-shot Renovate Job (8 Dec, ADR-098).** Intake now creates a
   `batch/v1 Job` instead of a `RenovateJob` CR. Fires immediately (no

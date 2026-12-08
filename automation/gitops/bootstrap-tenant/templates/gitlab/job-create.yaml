@@ -310,7 +310,7 @@ spec:
 
               {{- if .Values.apps.enabled }}
               echo "Seeding deployment manifests repo..."
-              seed_app "acme-deployment" "{{ .Values.apps.repoURL }}" "main" '' "public" "false"
+              seed_app "acme-deployment" "{{ .Values.apps.repoURL }}" "{{ .Values.apps.sourceRef | default "main" }}" '' "public" "false"
               {{- end }}
 
               # Issue Note Hook → adapt-plan apply|tweak (/approve-plan, /tweak-plan).

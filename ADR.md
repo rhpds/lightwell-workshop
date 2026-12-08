@@ -1171,6 +1171,16 @@ Copy and fill for each new decision:
 | **Decision** | (1) Expandable parent/child grouping with triangle expanders, indented child cells, blue stripe, persisted expand state. (2) Parent/child links with truncated descriptions in detail view. (3) Attachment API (POST multipart or JSON base64, GET list, GET download). (4) `formatInlineMd` extended for relative path links. (5) `In Progress` added to `OPEN_STATES`. |
 | **Consequences** | UI shows the remediation hierarchy clearly. Agents can attach analysis reports to tickets. |
 
+## ADR-099 — Multi-app org.json blast radius
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-08 |
+| **Title** | Add three Quarkus apps to show multi-app blast radius in Module 3 |
+| **Context** | The final demo scenario (org.json remediation) only affected `wire-transfer-svc`. To show the platform handling multiple affected apps simultaneously — some going green (auto-approve) and one going red (adapt-plan) — we need more apps that declare `org.json:json:20220320`. |
+| **Decision** | Three new Quarkus 3.40.1 microservices: `wire-transfer-audit` (audit logging), `wire-transfer-notify` (notifications), `wire-transfer-compliance` (regulatory checks). All use `org.json` for JSON processing with shallow nesting only (tests pass with both original and remediated jar). Added to `appSeeds` in the tenant chart with `auto_approve`/`LOW` policy. `acme-deployment` chart updated with entries. GitHub repos at `redhat-ads-tech/*` with `main` + `v2-main` branches. PaC `build-pull-request.yaml` git `safe.directory` fix applied across all 6 app repos (container UID mismatch in report-validation step). |
+| **Consequences** | Intake blast radius finds 4 apps (wire-transfer-svc + 3 new). Three auto-approve apps go green; wire-transfer-svc goes red and triggers adapt-plan. Total apps per tenant: 6 (3 original + 3 new). Resource impact: 3 extra Deployments (~256Mi each). Build time: Quarkus augmentation adds ~60s to `mvn verify` per app. |
+
 ## ADR-098 — One-shot Renovate Job for intake
 
 | Field | Content |
