@@ -7,14 +7,14 @@ include::partial$lab-access.adoc[]
 
 Module 2 ended with a deliberate limitation: Renovate found one dependency in one repository and asked you to merge it. That works until Lightwell publishes a rebuild that several applications depend on, and someone still has to know which repositories are affected.
 
-This module walks through that event on your OpenShift cluster. Publishing a `.rhlw` artifact starts one Tekton run, `lightwell-intake`. That run opens a Snow incident, asks Trusted Profile Analyzer which applications contain the component, and reads each application's `.lightwell/policy.json`. For every application the platform owns, it creates a Renovate job. Renovate opens the merge request and changes only the dependency version. `build-pull-request` tests that change. You merge it. `build-push-to-main` builds the image, and the incident closes when Argo CD is healthy.
+This module walks through that event on your OpenShift cluster. Publishing a `.rhlw` artifact starts one Tekton run, `lightwell-intake`. That run opens a Snow incident, asks Trusted Profile Analyzer which applications contain the component, and reads each application's `.lightwell/policy.json`. For every application the platform owns, it opens a merge request that bumps the dependency version. `build-pull-request` tests that change. You merge it. `build-push-to-main` builds the image, and the incident closes when Argo CD is healthy.
 
 You will remediate two applications:
 
 * `benefits-mgmt-app` — internal HR application, risk class `LOW`, approval `auto_approve`. The policy is recorded on the merge request. It does not merge the request.
 * `wire-transfer-svc` — payment-critical and PCI-scoped, risk class `HIGH`, approval `needs_approval`. You merge a green `h2` bump, then run the org.json **adapt-plan** path when validation fails on purpose.
 
-`report-generator-app` stays on the Module 2 path. Its policy owner is `renovate`, so intake names it in a comment and does not create a job for it.
+`report-generator-app` stays on the Module 2 path. Its policy owner is `renovate`, so intake names it in a comment and does not create a merge request for it.
 
 == Foundations
 
@@ -29,16 +29,16 @@ Three ideas run through this module:
 | Stage | Quick Win (Module 2) | Full Automation (this module)
 
 | Trigger
-| Renovate polls the artifact manager on a schedule
+| A scheduled scan polls the artifact manager
 | The artifact manager fires a `component CREATED` webhook when the artifact is published
 
 | Who finds the affected apps
-| Renovate reads one repository's `pom.xml`
+| A scan of one repository's `pom.xml`
 | `lightwell-intake` asks TPA which SBOMs contain the component
 
 | Who writes the fix
-| Renovate's regex manager
-| Renovate bumps `pom.xml`. OpenCode edits application code only when the regression scan shows a difference
+| A regex manager bumps the version
+| The platform bumps `pom.xml`. OpenCode edits application code only when the regression scan shows a difference
 
 | What the merge request says
 | A one-line version bump
@@ -69,7 +69,7 @@ Three Tekton runs do the work. They are separate because they start from differe
 | Nexus reports a component whose version contains `rhlw-`. One run per published coordinate. It does not clone an application repository.
 
 | `build-pull-request`
-| Renovate opens or updates a merge request. It tests the bump and, only when test outcomes differ from the base branch, asks OpenCode to adapt application code.
+| A merge request is opened or updated. The pipeline tests the bump and, only when test outcomes differ from the base branch, asks OpenCode to adapt application code.
 
 | `build-push-to-main`
 | You merge to `main`. It builds the image, uploads the SBOM, commits the image tag, and waits until `acme-apps-{guid}` is Synced and Healthy.
@@ -80,8 +80,8 @@ Three Tekton runs do the work. They are separate because they start from differe
 ----
 flowchart TD
   NX["Nexus component CREATED"]
-  IN["lightwell-intake<br/>Snow parent, TPA, policy, RenovateJob"]
-  MR["Renovate merge request<br/>pom.xml only"]
+  IN["lightwell-intake<br/>Snow parent, TPA, policy, merge request"]
+  MR["Merge request<br/>pom.xml version bump"]
   PR["build-pull-request<br/>tests, adapt only on a difference"]
   YOU(["You merge in GitLab"])
   MAIN["build-push-to-main<br/>image, SBOM, promote"]
@@ -91,7 +91,7 @@ flowchart TD
   style YOU fill:#f8d7da,stroke:#b02a37,stroke-width:2px
 ----
 
-`report-generator-app` does not enter this flow. Intake records the skip on the parent incident and leaves that repository to the Renovate schedule you configured in Module 2.
+`report-generator-app` does not enter this flow. Intake records the skip on the parent incident and leaves that repository to the scanning schedule you configured in Module 2.
 
 == Two Applications, Two Policies
 
@@ -175,7 +175,7 @@ Publishing the coordinate once is what fires the webhook. Publishing the same gr
 
 . In the OpenShift Console, open *Pipelines* → *PipelineRuns* and select the project `build-{guid}`.
 . Open the new `lightwell-intake` run. It has one task, `intake`.
-. When it succeeds, the log names the parent incident and the Renovate job for each platform-owned application TPA returned. A `renovate` owner is listed as skipped and has no job.
+. When it succeeds, the log names the parent incident and the merge request job for each platform-owned application TPA returned. A `renovate` owner is listed as skipped.
 
 That run does not clone a repository, call OpenCode, or merge anything.
 
@@ -190,11 +190,11 @@ Snow is the ITSM stand-in for this lab.
 
 == Review the Merge Request
 
-Renovate opens the merge request. The title starts with `[Lightwell]` and names the dependency.
+The intake opens a merge request. The title starts with `[Lightwell]` and names the dependency.
 
 . In GitLab, open `acme-{guid}/benefits-mgmt-app` → *Merge requests*.
 . Open the request. The description records the old and new versions and the risk class from `.lightwell/policy.json`. `auto_approve` is in that row. It is not an instruction to merge.
-. Open *Changes*. The diff is the `pom.xml` version bump. Renovate does not edit application source.
+. Open *Changes*. The diff is the `pom.xml` version bump. The platform does not edit application source.
 
 == Watch the Validation Checks
 
@@ -342,7 +342,7 @@ image::m3-hr-merge-app.png["The wire-transfer application running after the merg
 
 == When Validation Fails (adapt-plan)
 
-The high-risk `h2` bump stayed green because the tests still passed. This step publishes a *real* Lightwell hard-stop for `org.json` so `wire-transfer-svc` fails validation on purpose. remIQ then opens a plan issue; you approve on that issue (or fix in Dev Spaces) and the fix lands on the **same** Renovate merge request.
+The high-risk `h2` bump stayed green because the tests still passed. This step publishes a *real* Lightwell hard-stop for `org.json` so `wire-transfer-svc` fails validation on purpose. remIQ then opens a plan issue; you approve on that issue (or fix in Dev Spaces) and the fix lands on the **same** merge request.
 
 Confirm you are still logged in as `{user}` (Module 2). If `oc whoami` is not `{user}`, run:
 
@@ -361,7 +361,7 @@ curl -sSL https://showroom-{user}-showroom.{openshift_cluster_ingress_domain}/mo
 
 . The terminal should end with `=== Remediation published ===` and the coordinate `org.json:json:20220320.0.0.rhlw-00003`.
 
-. In OpenShift → *Pipelines* → project `build-{guid}`, wait for `lightwell-intake` to succeed, then for Renovate to open an MR in `acme-{guid}/wire-transfer-svc` (pom bump only).
+. In OpenShift → *Pipelines* → project `build-{guid}`, wait for `lightwell-intake` to succeed, then for an MR to be opened in `acme-{guid}/wire-transfer-svc` (pom bump only).
 
 . Open that merge request. `build-pull-request` should **Fail** — look for `SwiftMessageParserIT` / nesting depth in the validation table. Do **not** merge.
 
@@ -369,10 +369,10 @@ curl -sSL https://showroom-{user}-showroom.{openshift_cluster_ingress_domain}/mo
 
 . Choose one path:
 +
-* **Option A (demo path):** on the **issue** (not the MR), comment `/approve-plan`. Wait for adapt commits on the same Renovate MR and a new pipeline.
+* **Option A (demo path):** on the **issue** (not the MR), comment `/approve-plan`. Wait for adapt commits on the same MR and a new pipeline.
 * **Option B:** open the Dev Spaces link from the MR comment, checkout the MR branch, fix `src/main` / `src/test` only (do **not** edit `pom.xml`), and push.
 
-. When `build-pull-request` is green, merge that **one** Renovate MR. Watch `build-push-to-main` and Argo CD as in the high-risk section above.
+. When `build-pull-request` is green, merge that **one** MR. Watch `build-push-to-main` and Argo CD as in the high-risk section above.
 
 NOTE: Publishing the same coordinate again does not re-fire Nexus. If you need a second run on this seat, ask an operator to reset the demo repos (or start from a fresh tenant).
 
@@ -434,11 +434,10 @@ The incident closes when the application is running, not when the merge request 
 == Summary
 
 . You published a remediated artifact and Nexus raised `component CREATED`.
-. `lightwell-intake` opened a Snow parent, queried TPA, read `.lightwell/policy.json`, and created a Renovate job for each platform-owned application.
-. Renovate opened a merge request that changes `pom.xml`.
+. `lightwell-intake` opened a Snow parent, queried TPA, read `.lightwell/policy.json`, and opened a merge request for each platform-owned application.
 . `build-pull-request` tested the change, skipped `adapt` when the regression scan found no difference, and failed the run unless every measured row passed.
 . You merged `benefits-mgmt-app` and `wire-transfer-svc` yourself. `auto_approve` did not merge either request.
-. On the red org.json path, remIQ opened a plan issue; `/approve-plan` (or Dev Spaces) adapted the same Renovate MR before merge.
+. On the red org.json path, remIQ opened a plan issue; `/approve-plan` (or Dev Spaces) adapted the same MR before merge.
 . `build-push-to-main` built, signed, promoted, and waited until Argo CD was Synced and Healthy.
 . The child incident resolved on that healthy rollout. The parent resolved when it had no open children.
 
@@ -446,7 +445,7 @@ The incident closes when the application is running, not when the merge request 
 
 * *Scope* — intake asks TPA which applications contain the component.
 * *Evidence* — the validation table is filled by the pipeline before Merge is enabled.
-* *Red path* — a failed regression scan opens a remIQ plan; approval is on the issue, adapts land on the Renovate MR.
+* *Red path* — a failed regression scan opens a remIQ plan; approval is on the issue, adapts land on the same MR.
 * *A person merges* — the policy changes the recommended action. It does not click Merge.
 * *The ticket follows the rollout* — a green pipeline that never becomes a healthy deployment leaves the incident open.
 
