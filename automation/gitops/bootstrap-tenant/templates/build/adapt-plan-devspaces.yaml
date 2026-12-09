@@ -227,7 +227,8 @@ spec:
                 oc label configmap opencode-devspaces-config -n "${DS_NS}" \
                   app.kubernetes.io/part-of=che.eclipse.org \
                   app.kubernetes.io/component=workspace-config \
-                  controller.devfile.io/mount-to-devworkspace=true --overwrite
+                  controller.devfile.io/mount-to-devworkspace=true \
+                  controller.devfile.io/watch-configmap=true --overwrite
                 oc annotate configmap opencode-devspaces-config -n "${DS_NS}" \
                   che.eclipse.org/mount-as=env \
                   controller.devfile.io/mount-as=env --overwrite
