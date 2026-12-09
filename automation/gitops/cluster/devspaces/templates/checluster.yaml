@@ -21,6 +21,8 @@ spec:
   # them up from Secret annotations (che.eclipse.org/scm-server-endpoint).
   devEnvironments:
     startTimeoutSeconds: 300
+    secondsOfInactivityBeforeIdling: 28800
+    secondsOfRunBeforeIdling: -1
     defaultEditor: che-incubator/che-code/latest
     defaultNamespace:
       autoProvision: true
