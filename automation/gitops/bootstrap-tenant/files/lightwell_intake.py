@@ -28,9 +28,9 @@ from typing import Any
 
 def pipeline_run_name(artifact: str, version: str) -> str:
     """DNS-1123 name. Keep in step with the CEL overlay on the EventListener."""
-    art = re.sub(r"[^a-z0-9-]", "-", artifact.lower()).strip("-")[:22].strip("-")
+    art = re.sub(r"[^a-z0-9-]", "-", artifact.lower()).strip("-")[:20].strip("-")
     ver = re.sub(r"[^a-z0-9-]", "-", version.lower()).strip("-")[:30].strip("-")
-    name = f"lw-{art}-{ver}".strip("-")
+    name = f"lw-intake-{art}-{ver}".strip("-")
     return name[:63].strip("-")
 
 

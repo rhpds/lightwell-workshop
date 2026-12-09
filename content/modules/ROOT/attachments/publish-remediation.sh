@@ -1082,7 +1082,7 @@ cm.setdefault("data", {})[key] = pathlib.Path(brief_path).read_text()
 cm.pop("status", None)
 pathlib.Path(cm_path).write_text(json.dumps(cm))
 PY
-  if oc apply -f "${BRIEF_FILE}.cm.json" >/dev/null; then
+  if oc replace -f "${BRIEF_FILE}.cm.json" >/dev/null; then
     echo "  ConfigMap ${BRIEF_NS}/${BRIEF_CM} key=${BRIEF_KEY}"
   else
     echo "  WARN: failed to update ConfigMap ${BRIEF_CM}" >&2

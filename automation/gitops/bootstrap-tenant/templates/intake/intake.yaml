@@ -418,7 +418,7 @@ spec:
               value:
                 # Keep aligned with pipeline_run_name() in files/lightwell_intake.py.
                 - key: runName
-                  expression: "'lw-' + body.component.name.replace('.','-').truncate(22) + '-' + body.component.version.replace('.','-').truncate(30)"
+                  expression: "'lw-intake-' + body.component.name.replace('.','-').truncate(20) + '-' + body.component.version.replace('.','-').truncate(30)"
       bindings:
         - ref: lightwell-intake
       template:

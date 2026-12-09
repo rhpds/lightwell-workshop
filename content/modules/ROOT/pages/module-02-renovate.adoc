@@ -184,8 +184,10 @@ The script discovers your artifact manager and TPA instances automatically, publ
   Nexus:  org.apache.tomcat.embed:tomcat-embed-core:9.0.83.rhlw-00001
           https://<nexus-host>/repository/lightwell-remediated
 
-  TPA:    3 advisories published
+  TPA:    36 advisories published, 0 failed
           https://<tpa-host>
+
+  Brief:  build-{guid}/lightwell-backport-briefs → org.apache.tomcat.embed_tomcat-embed-core_9.0.83.rhlw-00001.md
 ----
 
 === Verifying the Remediation in the Artifact Manager

@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""Lifecycle bridge: PipelineRun + Argo → ServiceNow + plan-issue close.
+"""Lifecycle bridge: PipelineRun + Argo + MR merge → ServiceNow + plan-issue close.
 
 Tekton-only replacement for the retired AO/EDA lifecycle canvases
 (OpenSpec remediation-lifecycle-gaps / ADR-090).
 
 Signals:
   - PaC push PipelineRun terminal → SNOW build comment; close matched plan issues
-  - Argo acme-apps Healthy → SNOW deploy comment + parent Resolved
-  - GitLab merged MRs (poll) → SNOW merged comment; close plan issues
-  - GitLab opened Lightwell/Renovate MRs → delete intake RenovateJob (ADR-092)
+  - GitLab merged Lightwell MRs → SNOW child Resolved; parent Resolved when all done
+  - Argo acme-apps Synced → SNOW deploy comment (informational, no resolve)
+  - GitLab opened Lightwell/Renovate MRs → track for lifecycle
+
+Snow resolution is gated on the Lightwell MR being merged, not on ArgoCD
+Healthy (ADR-099). This prevents seed builds and unrelated promotes from
+prematurely resolving tickets.
 
 Reads intake snow-map ConfigMap lightwell-snow-map in build-{guid}.
 Optional EDA POSTs remain behind POST_EDA_EVENTS=true (default false).
@@ -79,6 +83,7 @@ ANN_MR_MERGED = "lightwell.io/snow-merged-signaled"
 _deploy_signaled: set[str] = set()
 _merged_seen: set[str] = set()
 _opened_mr_seen: set[str] = set()
+_resolved: set[str] = set()
 _gitlab_token_cache: str | None = None
 
 SA_TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token"
@@ -376,6 +381,20 @@ def child_for_path(snow_map: dict[str, Any], gitlab_path: str) -> tuple[str, str
     return str(child), parent
 
 
+def _check_resolve_parent(snow_map: dict[str, Any]) -> None:
+    """Resolve the parent ticket when every child has been resolved."""
+    children = snow_map.get("children") or {}
+    if not isinstance(children, dict) or not children:
+        return
+    all_resolved = all(inc in _resolved for inc in children.values() if inc)
+    if not all_resolved:
+        return
+    parent = str(snow_map.get("parent") or "")
+    if parent and parent not in _resolved:
+        snow_resolve(parent, "All child remediations merged — parent resolved.")
+        _resolved.add(parent)
+
+
 def pr_terminal_status(pr: dict) -> str | None:
     for cond in (pr.get("status") or {}).get("conditions") or []:
         if cond.get("type") == "Succeeded":
@@ -512,6 +531,19 @@ def scan_merged_mrs() -> None:
                     )
             if is_lightwell_renovate_mr(mr):
                 print(f"Lightwell MR merged for {path}")
+                if child and child not in _resolved:
+                    brief_name, brief_body = load_backport_brief(snow_map)
+                    if brief_name and brief_body:
+                        ensure_brief_on_ticket(child, brief_name, brief_body)
+                        if parent:
+                            ensure_brief_on_ticket(parent, brief_name, brief_body)
+                    snow_resolve(
+                        child,
+                        f"Lightwell MR !{iid} merged for `{path}`.\n"
+                        f"{mr.get('web_url') or ''}",
+                    )
+                    _resolved.add(child)
+                    _check_resolve_parent(snow_map)
             closed = close_plan_issues_for_project(path, int(iid))
             if closed:
                 print(f"closed {closed} plan issue(s) for {path}!{iid}")
@@ -659,10 +691,6 @@ def app_deploy_revision(app: dict) -> str:
     return str(st.get("reconciledAt") or "unknown")
 
 
-def deploy_signal_key(sync: str, health: str, revision: str) -> str:
-    return f"{sync or 'Unknown'}/{health}@{revision}"
-
-
 def gitlab_commit_title(revision: str) -> str:
     token = gitlab_token()
     if not GITLAB_URL or not token or not revision or revision == "unknown":
@@ -676,117 +704,24 @@ def gitlab_commit_title(revision: str) -> str:
     return (data.get("title") or data.get("message") or "").split("\n", 1)[0]
 
 
-def deploy_paths_for_revision(revision: str) -> list[str]:
-    default = APP_PATHS or [f"acme-{GUID}/wire-transfer-svc"]
-    title = gitlab_commit_title(revision)
-    if not title:
-        return default
-    apps = _PROMOTE_RE.findall(title)
-    if not apps:
-        return default
-    matched: list[str] = []
-    for app in apps:
-        for path in default:
-            if path == app or path.endswith("/" + app):
-                if path not in matched:
-                    matched.append(path)
-    if not matched:
-        print(f"promote parse: apps={apps} not in APP_PATHS — skip deploy SNOW")
-        return []
-    print(f"promote parse: title={title!r} → paths={matched}")
-    return matched
-
-
-def deployment_health_for_app(app: dict, app_name: str) -> str:
-    """Per-workload health from Argo resources (not the shared Application).
-
-    acme-apps-{guid} is one app-of-apps: a sibling Degraded (e.g. report-generator)
-    must not block resolving the promoted app's SNOW tickets.
-    """
-    needle = app_name if app_name.endswith("-prod") else f"{app_name}-prod"
-    for res in (app.get("status") or {}).get("resources") or []:
-        if res.get("kind") != "Deployment":
-            continue
-        name = res.get("name") or ""
-        if name == needle or name == app_name or name.endswith("/" + needle):
-            return ((res.get("health") or {}).get("status")) or ""
-    return ""
-
-
-def maybe_resolve_promoted_apps(
-    app: dict,
-    *,
-    sync: str,
-    revision: str,
-    paths: list[str],
-    snow_map: dict[str, Any],
-) -> None:
-    """Resolve child+parent when the promoted Deployment is Healthy.
-
-    Runs every poll while Synced so Progressing→Healthy after a Degraded
-    sibling still closes tickets (ADR-090).
-    """
-    if sync != "Synced":
-        return
-    for path in paths:
-        app_short = path.rsplit("/", 1)[-1]
-        dep_health = deployment_health_for_app(app, app_short)
-        if dep_health != "Healthy":
-            print(
-                f"resolve skip {path}: Deployment health={dep_health or 'unknown'} "
-                f"(app-level may differ)"
-            )
-            continue
-        child, parent = child_for_path(snow_map, path)
-        note = (
-            f"Remediation rollout Healthy for `{path}` "
-            f"(Deployment Healthy; Argo {ACME_APP} @ {revision[:12]})."
-        )
-        brief_name, brief_body = load_backport_brief(snow_map)
-        if brief_name and brief_body:
-            if child:
-                ensure_brief_on_ticket(child, brief_name, brief_body)
-            if parent:
-                ensure_brief_on_ticket(parent, brief_name, brief_body)
-        elif brief_name:
-            print(f"resolve: brief key {brief_name} empty in {BRIEF_CM_NAME}")
-        if child:
-            snow_resolve(child, note)
-        if parent:
-            snow_resolve(parent, note)
-
-
 def scan_argo_app() -> None:
+    """Post deploy comments to Snow when ArgoCD syncs a new revision.
+
+    Snow resolution is handled by scan_merged_mrs() when a Lightwell MR
+    merges — not here. This function only posts informational deploy
+    comments and optional EDA events.
+    """
     code, app = k8s_request(
         "GET",
         f"/apis/argoproj.io/v1alpha1/namespaces/{ARGO_NS}/applications/{ACME_APP}",
     )
     if code != 200:
-        print(f"get application {ACME_APP}: {code} {app}")
         return
     health, sync = app_health_sync(app)
-    if not health:
+    if not health or sync != "Synced":
         return
     revision = app_deploy_revision(app)
-    if health == "Healthy" and sync == "Synced":
-        signal_key = deploy_signal_key(sync, health, revision)
-    elif health in ("Degraded", "Missing") and sync == "Synced":
-        # Still signal: a promote can land while a sibling keeps the app Degraded.
-        signal_key = deploy_signal_key(sync or "Unknown", health, revision)
-    elif health in ("Degraded", "Missing"):
-        signal_key = deploy_signal_key(sync or "Unknown", health, revision)
-    else:
-        return
-
-    snow_map = load_snow_map()
-    paths = deploy_paths_for_revision(revision)
-
-    # Resolve is independent of the comment idempotency key — per-app Deployment
-    # Healthy is what closes tickets (sibling Degraded must not block).
-    if paths:
-        maybe_resolve_promoted_apps(
-            app, sync=sync or "", revision=revision, paths=paths, snow_map=snow_map
-        )
+    signal_key = f"{sync}/{health}@{revision}"
 
     anns = (app.get("metadata") or {}).get("annotations") or {}
     if signal_key in _deploy_signaled or anns.get(ANN_SNOW_DEPLOY) == signal_key:
@@ -794,10 +729,6 @@ def scan_argo_app() -> None:
         return
 
     if not anns.get(ANN_SNOW_DEPLOY) and not anns.get(ANN_DEPLOY):
-        print(
-            f"argo {ACME_APP}: first sync — priming without SNOW "
-            f"(rev={revision[:12]}…)"
-        )
         _deploy_signaled.add(signal_key)
         patch_annotation(
             f"/apis/argoproj.io/v1alpha1/namespaces/{ARGO_NS}/applications/{ACME_APP}",
@@ -806,26 +737,31 @@ def scan_argo_app() -> None:
         )
         return
 
-    print(
-        f"argo {ACME_APP}: {sync}/{health} rev={revision[:12]}… → "
-        f"SNOW deploy for {len(paths)} path(s)"
-    )
+    snow_map = load_snow_map()
+    title = gitlab_commit_title(revision)
+    apps = _PROMOTE_RE.findall(title)
+    paths = [p for a in apps for p in APP_PATHS if p.endswith("/" + a)]
+    if not paths:
+        _deploy_signaled.add(signal_key)
+        patch_annotation(
+            f"/apis/argoproj.io/v1alpha1/namespaces/{ARGO_NS}/applications/{ACME_APP}",
+            ANN_SNOW_DEPLOY,
+            signal_key,
+        )
+        return
+
     for path in paths:
-        app_short = path.rsplit("/", 1)[-1]
-        dep_health = deployment_health_for_app(app, app_short) or health
         child, parent = child_for_path(snow_map, path)
         if child:
             snow_comment(
                 child,
-                f"Argo deploy sync={sync} app={health} Deployment={dep_health} "
-                f"for `{path}`.\n"
+                f"Argo deploy {sync}/{health} for `{path}`.\n"
                 f"Application: {ACME_APP} @ {revision[:12]}",
             )
             if parent:
                 snow_comment(
                     parent,
-                    f"Child {child}: deploy Deployment={dep_health} for `{path}` "
-                    f"(app-level {health}).",
+                    f"Child {child}: deploy {health} for `{path}`.",
                 )
         if POST_EDA_EVENTS:
             post_eda(
@@ -833,7 +769,7 @@ def scan_argo_app() -> None:
                     "type": "argo_app_health",
                     "guid": GUID,
                     "gitlab_path": path,
-                    "sync": sync or "Unknown",
+                    "sync": sync,
                     "health": health,
                     "argo_app": ACME_APP,
                     "revision": revision,
@@ -883,8 +819,9 @@ def main() -> None:
         )
         if code == 200:
             health, sync = app_health_sync(app)
-            if health == "Healthy" and sync == "Synced":
-                key = deploy_signal_key(sync, health, app_deploy_revision(app))
+            if health and sync:
+                rev = app_deploy_revision(app)
+                key = f"{sync}/{health}@{rev}"
                 anns = (app.get("metadata") or {}).get("annotations") or {}
                 if not anns.get(ANN_SNOW_DEPLOY):
                     _deploy_signaled.add(key)

@@ -89,6 +89,16 @@ spec:
                 -X PUT "${GITLAB_HOST}/api/v4/groups/${GROUP_ID}" \
                 -d '{"visibility":"public"}' || true
 
+              for LBL_NAME in "lightwell/adapt" "lightwell/clean"; do
+                if [ "${LBL_NAME}" = "lightwell/adapt" ]; then LBL_COLOR="#e24329"; LBL_PRI=1; fi
+                if [ "${LBL_NAME}" = "lightwell/clean" ]; then LBL_COLOR="#428f41"; LBL_PRI=2; fi
+                curl -sk -o /dev/null -w '' \
+                  -H "PRIVATE-TOKEN: ${ROOT_TOKEN}" -H "Content-Type: application/json" \
+                  -X POST "${GITLAB_HOST}/api/v4/groups/${GROUP_ID}/labels" \
+                  -d "{\"name\":\"${LBL_NAME}\",\"color\":\"${LBL_COLOR}\",\"priority\":${LBL_PRI}}" || true
+              done
+              echo "Group labels created (lightwell/adapt priority=1, lightwell/clean priority=2)"
+
               CODE=$(curl -sk -o /tmp/member.json -w '%{http_code}' \
                 -H "PRIVATE-TOKEN: ${ROOT_TOKEN}" -H "Content-Type: application/json" \
                 -X POST "${GITLAB_HOST}/api/v4/groups/${GROUP_ID}/members" \

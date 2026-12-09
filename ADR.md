@@ -1171,6 +1171,16 @@ Copy and fill for each new decision:
 | **Decision** | (1) Expandable parent/child grouping with triangle expanders, indented child cells, blue stripe, persisted expand state. (2) Parent/child links with truncated descriptions in detail view. (3) Attachment API (POST multipart or JSON base64, GET list, GET download). (4) `formatInlineMd` extended for relative path links. (5) `In Progress` added to `OPEN_STATES`. |
 | **Consequences** | UI shows the remediation hierarchy clearly. Agents can attach analysis reports to tickets. |
 
+## ADR-100 — Bridge resolves Snow on MR merge, not ArgoCD Healthy
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-09 |
+| **Title** | Snow resolution gated on Lightwell MR merge, not ArgoCD Healthy |
+| **Context** | The bridge resolved Snow tickets when it saw a promote commit + ArgoCD Healthy. This fired for every promote — including seed builds and unrelated pushes — causing premature ticket resolution. The resolve logic ran outside the idempotency guard, spamming `snow resolve` on every 15s poll cycle. |
+| **Decision** | Snow resolution moved from `scan_argo_app()` to `scan_merged_mrs()`. When a Lightwell MR merge is detected, the child ticket resolves. When all children in the snow-map are resolved, the parent resolves. `scan_argo_app()` stripped down to deploy comments only. Deleted `maybe_resolve_promoted_apps`, `deployment_health_for_app`, `deploy_paths_for_revision`, `deploy_signal_key` (~65 lines net reduction). Added `_resolved` set + `_check_resolve_parent()`. Also: bridge RBAC now includes `lightwell-backport-briefs` ConfigMap; GitLab group labels `lightwell/clean` (green, priority 2) and `lightwell/adapt` (red, priority 1) created at provisioning and auto-applied by `report-validation`; intake pipeline name prefix `lw-` → `lw-intake-`; `publish-remediation.sh` uses `oc replace` for backport brief ConfigMap. |
+| **Consequences** | Seed builds and unrelated promotes cannot resolve tickets. Each child resolves independently on its MR merge. Parent resolves only when all children are done. Multi-app scenario (4 apps, 3 green + 1 adapt-plan) tested end to end: merging one green app resolves only its child, parent stays open. |
+
 ## ADR-099 — Multi-app org.json blast radius
 
 | Field | Content |

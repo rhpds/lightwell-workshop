@@ -8,7 +8,7 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
-Last updated: 2026-12-08 (ADR-099 multi-app org.json blast radius)
+Last updated: 2026-12-09 (ADR-100 bridge resolve on MR merge)
 
 ## Where the pieces live
 
@@ -24,6 +24,22 @@ Last updated: 2026-12-08 (ADR-099 multi-app org.json blast radius)
 | PR failure adapt-plan (plan issue → `/approve-plan` on issue → push onto Renovate MR; Dev Spaces on re-fail) | OpenSpec [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/) · [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction) · [ADR-082](ADR.md#adr-082--one-mr-adapt-plan-approve-on-issue) · [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure) · E2E `qa-automation/test-adapt-plan-flow.sh` · agent/runner in `rhpds/lw-sdlc-opencode` |
 
 ## Recently done
+
+- **Bridge resolves Snow on MR merge, not ArgoCD Healthy (9 Dec,
+  ADR-100).** Deleted `maybe_resolve_promoted_apps`,
+  `deployment_health_for_app`, `deploy_paths_for_revision` (~-65 lines
+  net). Snow child resolves when `scan_merged_mrs()` sees a merged
+  Lightwell MR; parent resolves when all children are done. ArgoCD
+  `scan_argo_app()` now posts deploy comments only. Fixes premature
+  resolution from seed builds and unrelated promotes.
+  Bridge RBAC: added `lightwell-backport-briefs` to ConfigMap access.
+  GitLab group labels `lightwell/clean` (green, priority 2) and
+  `lightwell/adapt` (red, priority 1) created at provisioning;
+  `report-validation` auto-labels MRs. Intake pipeline name prefix
+  changed from `lw-` to `lw-intake-`. `publish-remediation.sh` uses
+  `oc replace` instead of `oc apply` for backport brief ConfigMap.
+  Module 2 content updated with current advisory count + brief line.
+  → [ADR-100](ADR.md#adr-100--bridge-resolves-snow-on-mr-merge-not-argocd-healthy)
 
 - **Multi-app org.json blast radius (8 Dec, ADR-099).** Three new
   Quarkus 3.40.1 apps (`wire-transfer-audit`, `wire-transfer-notify`,

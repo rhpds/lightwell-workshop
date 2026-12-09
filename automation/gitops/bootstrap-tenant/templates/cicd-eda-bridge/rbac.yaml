@@ -29,7 +29,7 @@ rules:
     verbs: ["get"]
   - apiGroups: [""]
     resources: ["configmaps"]
-    resourceNames: ["lightwell-snow-map"]
+    resourceNames: ["lightwell-snow-map", "lightwell-backport-briefs"]
     verbs: ["get", "list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
