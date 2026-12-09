@@ -10,8 +10,8 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/sshaaf/lightwell-workshop.git
-    targetRevision: demo-update
+    repoURL: https://github.com/rhpds/lightwell-workshop.git
+    targetRevision: v2-main
     path: automation/gitops/bootstrap-tenant
     helm:
       values: |

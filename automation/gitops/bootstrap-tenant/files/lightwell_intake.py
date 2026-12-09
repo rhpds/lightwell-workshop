@@ -119,30 +119,17 @@ def factory_url(
     group: str = "",
     app: str = "",
     branch: str = "",
-    workspace_name: str = "acme-labs",
-    workspace_ns: str = "",
+    **_kwargs: str,
 ) -> str:
-    """Open the pre-warmed Acme Dev Spaces workspace (ADR-077).
-
-    Uses the Che CDE URL for the GitOps DevWorkspace in user-{guid}-devspaces.
-    Branch checkout stays a documented command in the MR body.
-    """
+    """Dev Spaces factory URL that opens the app repo on the MR branch."""
     base = (factory_base or "").rstrip("/")
-    name = (workspace_name or "acme-labs").strip() or "acme-labs"
-    guid = ""
-    ns = (workspace_ns or "").strip()
-    if ns.startswith("user-") and ns.endswith("-devspaces"):
-        guid = ns[len("user-") : -len("-devspaces")]
-    elif ns.startswith("devspaces-") and len(ns) > 10:
-        guid = ns[len("devspaces-") :]
-    if not guid and group:
-        g = group.strip("/").split("/")[-1]
-        if g.startswith("acme-") and len(g) > 5:
-            guid = g[5:]
-    if not base or not guid or not name:
+    web = (gitlab_web or "").rstrip("/")
+    if not base or not web or not group or not app:
         return ""
-    # Che Code listens on tools/3100; bare /user/.../acme-labs/ does not open the IDE.
-    return f"{base}/user-{guid}/{name}/3100/"
+    repo_url = f"{web}/{group}/{app}"
+    if branch:
+        return f"{base}/#{repo_url}/-/tree/{branch}"
+    return f"{base}/#{repo_url}"
 
 
 def _pr_body(
@@ -178,16 +165,9 @@ def _pr_body(
         "```\n"
     ]
     if factory:
-        app_dir = app or "benefits-mgmt-app"
         parts.append(
-            "\n## Open in Dev Spaces\n\n"
-            f"[Open the pre-warmed Acme workspace]({factory})\n\n"
-            "Workspace already has **wire-transfer-svc**, **benefits-mgmt-app**, and "
-            "**report-generator-app** on `main` with Java/Maven + OpenCode.\n\n"
-            "After it opens, checkout this MR branch:\n\n"
-            "```bash\n"
-            f"cd /projects/{app_dir} && git fetch origin && git checkout {branch}\n"
-            "```\n"
+            "\n---\n_To review or edit this change with OpenCode, "
+            f"[open in Dev Spaces]({factory})._\n"
         )
     return "".join(parts)
 
@@ -205,8 +185,6 @@ def renovate_job(
     approval: str = "",
     factory_base: str = "",
     gitlab_web: str = "",
-    workspace_name: str = "acme-labs",
-    workspace_ns: str = "",
 ) -> dict:
     """RenovateJob that does not extend the upstream preset's registry URL."""
     factory = factory_url(
@@ -214,8 +192,7 @@ def renovate_job(
         gitlab_web,
         gitlab_group,
         app,
-        workspace_name=workspace_name,
-        workspace_ns=workspace_ns,
+        branch="{{{branchName}}}",
     )
     config = {
         "onboarding": False,
@@ -795,8 +772,6 @@ def run_intake(
     nexus_host: str,
     nexus_password: str,
     factory_base: str = "",
-    workspace_name: str = "acme-labs",
-    workspace_ns: str = "",
 ) -> IntakeResult:
     gav = f"{group}:{artifact}:{version}"
     parent = snow_create(
@@ -872,8 +847,6 @@ def run_intake(
                 approval=str((app.policy or {}).get("approval") or ""),
                 factory_base=factory_base,
                 gitlab_web=gitlab_url,
-                workspace_name=workspace_name,
-                workspace_ns=workspace_ns,
             )
         )
     return IntakeResult(True, parent, children, jobs, decision.comment)
@@ -897,8 +870,6 @@ def _env_ctx() -> dict[str, Any]:
         "nexus_password": os.environ.get("NEXUS_ADMIN_PASSWORD")
         or kube_secret(os.environ["NEXUS_SECRET_NAMESPACE"], "nexus-admin-secret", "password"),
         "factory_base": os.environ.get("FACTORY_BASE", ""),
-        "workspace_name": os.environ.get("WORKSPACE_NAME", "acme-labs"),
-        "workspace_ns": os.environ.get("DEVSPACES_NS", ""),
     }
 
 
@@ -1098,8 +1069,6 @@ def step_create_renovate() -> None:
             approval=str(app.get("approval") or ""),
             factory_base=ctx["factory_base"],
             gitlab_web=ctx["gitlab_url"],
-            workspace_name=ctx["workspace_name"],
-            workspace_ns=ctx["workspace_ns"],
         )
         kube_apply_renovate_job(job)
         jobs_created += 1
@@ -1178,8 +1147,6 @@ def main() -> None:
         nexus_password=os.environ.get("NEXUS_ADMIN_PASSWORD")
         or kube_secret(os.environ["NEXUS_SECRET_NAMESPACE"], "nexus-admin-secret", "password"),
         factory_base=os.environ.get("FACTORY_BASE", ""),
-        workspace_name=os.environ.get("WORKSPACE_NAME", "acme-labs"),
-        workspace_ns=os.environ.get("DEVSPACES_NS", ""),
     )
     for job in result.jobs:
         kube_apply_renovate_job(job)
