@@ -977,8 +977,8 @@ def download_attachment(incident_number, sys_id):
     data = base64.b64decode(att["data"])
     return send_file(
         io.BytesIO(data),
-        mimetype=att["content_type"],
-        as_attachment=True,
+        mimetype="text/plain" if att["file_name"].endswith(".md") else att["content_type"],
+        as_attachment=False,
         download_name=att["file_name"],
     )
 
