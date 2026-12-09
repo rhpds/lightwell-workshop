@@ -85,7 +85,7 @@ spec:
               exit 0
             fi
             mkdir -p "$HOME/.local/bin"
-            if curl -fsSL https://opencode.ai/install | bash; then
+            if curl -fsSL https://opencode.ai/v2/install | bash; then
               command -v opencode && exit 0
             fi
             echo "WARN: opencode install failed; install later from the terminal"
@@ -141,19 +141,22 @@ spec:
       postStart:
         - install-opencode
         - configure-opencode
+{{- end }}
+{{- if and .Values.build.enabled .Values.sdlc.enabled (.Values.sdlc.adaptPlan.enabled | default true) (.Values.sdlc.adaptPlan.devspaces.enabled | default true) }}
+{{- $dsNs2 := include "bootstrap-tenant.devspacesNamespace" . }}
 ---
-# Student user can open/use the pre-warmed workspace in this namespace.
+# Student user can open Dev Spaces workspaces (factory URLs) in this namespace.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: user-acme-labs-{{ .Values.guid }}
-  namespace: {{ $dsNs }}
+  name: user-devspaces-{{ .Values.guid }}
+  namespace: {{ $dsNs2 }}
   annotations:
     argocd.argoproj.io/sync-wave: "4"
 rules:
   - apiGroups: ["workspace.devfile.io"]
     resources: ["devworkspaces", "devworkspacetemplates"]
-    verbs: ["get", "list", "watch", "update", "patch"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: [""]
     resources: ["pods", "pods/exec", "pods/log", "services", "secrets", "configmaps", "persistentvolumeclaims"]
     verbs: ["get", "list", "watch"]
@@ -164,14 +167,14 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: user-acme-labs-{{ .Values.guid }}
-  namespace: {{ $dsNs }}
+  name: user-devspaces-{{ .Values.guid }}
+  namespace: {{ $dsNs2 }}
   annotations:
     argocd.argoproj.io/sync-wave: "4"
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: user-acme-labs-{{ .Values.guid }}
+  name: user-devspaces-{{ .Values.guid }}
 subjects:
   - kind: User
     name: user-{{ .Values.guid }}

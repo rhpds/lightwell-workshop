@@ -245,10 +245,10 @@ sdlc:
       namespace: "" # default user-{guid}-devspaces (Che user ns)
       # Factory URL host from CheCluster status.cheURL; override if Route differs.
       factoryBaseUrl: ""
-      # Pre-warmed multi-repo DevWorkspace name (Java + OpenCode, all three Acme apps on main).
-      # MR links use CDE IDE URL /user-{guid}/acme-labs/3100/ (Che Code port).
+      # Pre-warmed multi-repo DevWorkspace (all Acme apps on main).
+      # Disabled: MR links now use factory URLs that open the specific app+branch.
       workspaceName: acme-labs
-      prewarm: true
+      prewarm: false
 
   llm:
     # Shared RHDP MaaS gateway. AgnosticV overrides this with the per-tenant
