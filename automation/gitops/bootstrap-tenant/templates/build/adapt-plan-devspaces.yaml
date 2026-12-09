@@ -254,4 +254,19 @@ spec:
               else
                 echo "WARN: ${BUILD_NS}/gitlab-pac-token missing; private clones may fail"
               fi
+              # Pre-trust tenant GitLab so factory URLs skip the Dashboard
+              # untrusted-source modal. VS Code's own workspace trust prompt
+              # still appears (the obvious popup the student clicks).
+              PREFS="workspace-preferences-configmap"
+              TRUSTED="[\"${GITLAB_WEB}\"]"
+              if oc get configmap "${PREFS}" -n "${DS_NS}" >/dev/null 2>&1; then
+                oc patch configmap "${PREFS}" -n "${DS_NS}" --type=merge \
+                  -p "{\"data\":{\"trusted-sources\":\"${TRUSTED}\",\"skip-authorisation\":\"${TRUSTED}\"}}" || true
+              else
+                oc create configmap "${PREFS}" -n "${DS_NS}" \
+                  --from-literal=trusted-sources="${TRUSTED}" \
+                  --from-literal=skip-authorisation="${TRUSTED}" \
+                  --dry-run=client -o yaml | oc apply -f -
+              fi
+              echo "workspace-preferences: trusted-sources=${TRUSTED}"
 {{- end }}
