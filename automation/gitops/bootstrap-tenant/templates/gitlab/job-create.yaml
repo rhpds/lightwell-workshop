@@ -289,18 +289,6 @@ spec:
                   echo "Injected .lightwell/policy.json for ${APP_NAME}"
                 fi
                 PUSH_URL="${GITLAB_HOST}/${PROJECT_PATH}.git"
-                # Point Devfile projects.git at this tenant GitLab repo on main so
-                # Dev Spaces factory clones land in /projects (MCA pattern).
-                DF=""
-                for cand in devfile.yaml devfile.yml; do
-                  [ -f "${cand}" ] && DF="${cand}" && break
-                done
-                if [ -n "${DF}" ]; then
-                  python3 -c "import os,pathlib,re; p=pathlib.Path('${DF}'); text=p.read_text(); origin='${PUSH_URL}'; rev='${DEFAULT_BRANCH}'; app='${APP_NAME}'; text2,n=re.subn(r'(projects:.*?remotes:\s*\n\s*origin:\s*)\S+',r'\1'+origin,text,count=1,flags=re.S); text2=text2 if n else re.sub(r'(origin:\s*)https?://\S+',r'\1'+origin,text,count=1)[0]; text2,_=re.subn(r'(checkoutFrom:\s*\n\s*revision:\s*)\S+',r'\1'+rev,text2,count=1); block=f'projects:\n  - name: {app}\n    git:\n      remotes:\n        origin: {origin}\n      checkoutFrom:\n        revision: {rev}\n'; text2=re.sub(r'(attributes:\n(?:.*?\n)*?)(components:)',r'\1'+block+r'\2',text2,count=1,flags=re.M) if 'projects:' not in text2 else text2; text2=text2 if 'projects:' in text2 else text2.rstrip()+'\n'+block; p.write_text(text2); print(f'Rewrote {p} origin={origin} revision={rev}')"
-                  git add "${DF}"
-                  git -c user.email="lightwell-seed@example.com" -c user.name="lightwell-tenant-seed" \
-                    commit -m "Point Devfile project origin at tenant GitLab (${DEFAULT_BRANCH})" || true
-                fi
                 PUSH_URL_AUTH="$(echo "${PUSH_URL}" | sed "s#https://#https://oauth2:${ROOT_TOKEN}@#" | sed "s#http://#http://oauth2:${ROOT_TOKEN}@#")"
                 git remote add gitlab "${PUSH_URL_AUTH}"
                 git -c http.sslVerify=false push -u gitlab "${DEFAULT_BRANCH}" --force
