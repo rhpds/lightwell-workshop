@@ -20,7 +20,11 @@
   changed_when: false
   failed_when: m1_whoami.rc != 0
 
-- name: "M1 | Tenant Argo CD Application is Synced and Healthy"
+- name: "M1 | Wait for the tenant Argo CD Application to be Synced and Healthy"
+  # reset.yml closes the lab MRs an earlier run left open, which legitimately
+  # leaves the tenant Application OutOfSync for a few seconds. Poll instead of
+  # failing on the first look, so the reconcile window is tolerated and only a
+  # persistent drift reaches the assert below.
   kubernetes.core.k8s_info:
     api_version: argoproj.io/v1alpha1
     kind: Application
@@ -28,10 +32,37 @@
     namespace: openshift-gitops
   register: m1_argocd
   changed_when: false
-  failed_when: >
-    m1_argocd.resources | length == 0 or
-    m1_argocd.resources[0].status.sync.status != 'Synced' or
-    m1_argocd.resources[0].status.health.status != 'Healthy'
+  until: >
+    (m1_argocd.resources | default([]) | length > 0) and
+    (m1_argocd.resources[0].status.sync.status | default('')) == 'Synced' and
+    (m1_argocd.resources[0].status.health.status | default('')) == 'Healthy'
+  retries: 24
+  delay: 5
+  failed_when: false
+
+- name: "M1 | Tenant Argo CD Application is Synced and Healthy"
+  ansible.builtin.assert:
+    that:
+      - m1_argocd.resources | default([]) | length > 0
+      - (m1_argocd.resources[0].status.sync.status | default('')) == 'Synced'
+      - (m1_argocd.resources[0].status.health.status | default('')) == 'Healthy'
+    fail_msg: |-
+      Tenant Argo CD Application lightwell-tenant-{{ tenant_guid }} did not reach
+      Synced/Healthy after {{ m1_argocd.attempts | default(0) }} checks
+      (~{{ (m1_argocd.attempts | default(0)) * 5 }} s).
+      {% if m1_argocd.resources | default([]) | length == 0 %}
+      No Application object was found in namespace openshift-gitops.
+      {% else %}
+      sync.status={{ m1_argocd.resources[0].status.sync.status | default('unknown') }}, health.status={{ m1_argocd.resources[0].status.health.status | default('unknown') }}
+      Resources not Synced:
+      {% for r in m1_argocd.resources[0].status.resources | default([]) if (r.status | default('Synced')) != 'Synced' %}
+        - {{ r.kind }}/{{ r.name }} ({{ r.status | default('unknown') }})
+      {% endfor %}
+      {% endif %}
+      reset.yml closes the lab MRs an earlier run left open, which leaves the
+      Application OutOfSync for a few seconds; a failure here means it stayed
+      out of sync for the whole window.
+    quiet: true
 
 - name: "M1 | Tenant namespaces are Active"
   kubernetes.core.k8s_info:
