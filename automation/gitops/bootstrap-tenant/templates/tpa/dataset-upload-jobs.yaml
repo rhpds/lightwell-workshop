@@ -21,7 +21,17 @@ metadata:
     argocd.argoproj.io/sync-wave: {{ $wave | quote }}
 spec:
   backoffLimit: 10
-  ttlSecondsAfterFinished: 86400
+  # No ttlSecondsAfterFinished on purpose. This Job is a tracked resource of
+  # the tenant Argo CD Application, and that Application runs
+  # automated: {prune: false, selfHeal: false} — nothing reconciles it after
+  # provisioning. A TTL makes the TTL controller delete the Job (and its pod)
+  # at +24h, Argo then reports it Missing and the Application stays OutOfSync
+  # forever, which trips the M1 e2e gate
+  # "Tenant Argo CD Application is Synced and Healthy". A shorter TTL always
+  # breaks a long-lived lab; a longer one is only a timebomb with a longer
+  # fuse. The object's real lifetime bound is the tenant namespace, which is
+  # deleted with the lab, so there is nothing to collect here — do not add a
+  # TTL back.
   template:
     metadata:
       labels:
