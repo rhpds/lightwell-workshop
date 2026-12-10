@@ -258,14 +258,9 @@ spec:
               # still appears (the obvious popup the student clicks).
               PREFS="workspace-preferences-configmap"
               TRUSTED="[\"${GITLAB_WEB}\"]"
-              if oc get configmap "${PREFS}" -n "${DS_NS}" >/dev/null 2>&1; then
-                oc patch configmap "${PREFS}" -n "${DS_NS}" --type=merge \
-                  -p "{\"data\":{\"trusted-sources\":\"${TRUSTED}\",\"skip-authorisation\":\"${TRUSTED}\"}}" || true
-              else
-                oc create configmap "${PREFS}" -n "${DS_NS}" \
-                  --from-literal=trusted-sources="${TRUSTED}" \
-                  --from-literal=skip-authorisation="${TRUSTED}" \
-                  --dry-run=client -o yaml | oc apply -f -
-              fi
+              oc create configmap "${PREFS}" -n "${DS_NS}" \
+                --from-literal=trusted-sources="${TRUSTED}" \
+                --from-literal=skip-authorisation="${TRUSTED}" \
+                --dry-run=client -o yaml | oc apply -f -
               echo "workspace-preferences: trusted-sources=${TRUSTED}"
 {{- end }}
