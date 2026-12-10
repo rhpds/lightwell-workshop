@@ -5,11 +5,10 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: {{ $dsNs }}
-  labels:
-    app.kubernetes.io/part-of: lightwell-adapt-plan
-    lightwell.guid: {{ .Values.guid | quote }}
   annotations:
     argocd.argoproj.io/sync-wave: "0"
+    argocd.argoproj.io/sync-options: Prune=false
+    argocd.argoproj.io/compare-options: IgnoreExtraneous
 ---
 apiVersion: v1
 kind: ConfigMap
