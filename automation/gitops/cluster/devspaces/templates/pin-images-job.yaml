@@ -115,13 +115,28 @@ spec:
               project_clone=$(oc get ${DW_CSV} -n {{ .Values.cheCluster.namespace }} \
                 -o jsonpath='{.spec.relatedImages[?(@.name=="project_clone")].image}')
 
-              UDI="{{ .Values.pinnedImages.udi | default "quay.io/devfile/universal-developer-image:ubi8-latest" }}"
+              UDI_REF="{{ .Values.pinnedImages.udi | default "quay.io/devfile/universal-developer-image:ubi8-latest" }}"
+              if echo "${UDI_REF}" | grep -q '@sha256:'; then
+                UDI="${UDI_REF}"
+              else
+                UDI_DIGEST=$(oc image info "${UDI_REF}" --filter-by-os=linux/amd64 -o json 2>/dev/null | python3 -c "import sys,json; print(json.load(sys.stdin)['digest'])" 2>/dev/null || true)
+                if [ -n "${UDI_DIGEST}" ]; then
+                  UDI_BASE=$(echo "${UDI_REF}" | cut -d: -f1)
+                  UDI="${UDI_BASE}@${UDI_DIGEST}"
+                else
+                  echo "WARN: could not resolve ${UDI_REF} to digest; skipping UDI pin"
+                  UDI=""
+                fi
+              fi
 
               echo "Pinning images:"
               echo "  che-code:      ${che_code}"
               echo "  traefik:       ${traefik}"
               echo "  project-clone: ${project_clone}"
-              echo "  UDI:           ${UDI}"
+              echo "  UDI:           ${UDI:-skipped}"
+
+              UDI_ENTRY=""
+              [ -n "${UDI}" ] && UDI_ENTRY="- name: ${UDI}"
 
               for ROLE in worker master; do
                 cat <<EOF | oc apply -f -
@@ -136,7 +151,7 @@ spec:
                 - name: ${che_code}
                 - name: ${traefik}
                 - name: ${project_clone}
-                - name: ${UDI}
+                ${UDI_ENTRY}
               EOF
                 echo "PinnedImageSet devspaces-images-${ROLE} applied"
               done
