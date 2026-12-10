@@ -1,0 +1,159 @@
+{{- if .Values.enabled }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: devspaces-image-pin
+  namespace: {{ .Values.cheCluster.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: devspaces-image-pin
+  namespace: {{ .Values.cheCluster.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+rules:
+  - apiGroups: ["operators.coreos.com"]
+    resources: ["clusterserviceversions"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: devspaces-image-pin
+  namespace: {{ .Values.cheCluster.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: devspaces-image-pin
+subjects:
+  - kind: ServiceAccount
+    name: devspaces-image-pin
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: devspaces-pinned-image-sets
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+rules:
+  - apiGroups: ["machineconfiguration.openshift.io"]
+    resources: ["pinnedimagesets"]
+    verbs: ["get", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: devspaces-pinned-image-sets
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: devspaces-pinned-image-sets
+subjects:
+  - kind: ServiceAccount
+    name: devspaces-image-pin
+    namespace: {{ .Values.cheCluster.namespace }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: devspaces-image-pin
+  namespace: {{ .Values.cheCluster.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  ttlSecondsAfterFinished: 600
+  backoffLimit: 10
+  template:
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: devspaces-image-pin
+      containers:
+        - name: pin-images
+          image: image-registry.openshift-image-registry.svc:5000/openshift/cli:latest
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+
+              echo "Waiting for Dev Spaces CSV..."
+              until DS_CSV=$(oc get csv -n {{ .Values.cheCluster.namespace }} -o name 2>/dev/null | grep devspaces); do
+                sleep 10
+              done
+              echo "Found: ${DS_CSV}"
+
+              che_code=$(oc get ${DS_CSV} -n {{ .Values.cheCluster.namespace }} \
+                -o jsonpath='{.spec.relatedImages[?(@.name=="editor_definition_che_code_latest_che_code_injector")].image}')
+              traefik=$(oc get ${DS_CSV} -n {{ .Values.cheCluster.namespace }} \
+                -o jsonpath='{.spec.relatedImages[?(@.name=="single_host_gateway")].image}')
+
+              echo "Waiting for DevWorkspace CSV..."
+              until DW_CSV=$(oc get csv -n {{ .Values.cheCluster.namespace }} -o name 2>/dev/null | grep devworkspace); do
+                sleep 10
+              done
+              echo "Found: ${DW_CSV}"
+
+              project_clone=$(oc get ${DW_CSV} -n {{ .Values.cheCluster.namespace }} \
+                -o jsonpath='{.spec.relatedImages[?(@.name=="project_clone")].image}')
+
+              UDI="{{ .Values.pinnedImages.udi | default "quay.io/devfile/universal-developer-image:ubi8-latest" }}"
+
+              echo "Pinning images:"
+              echo "  che-code:      ${che_code}"
+              echo "  traefik:       ${traefik}"
+              echo "  project-clone: ${project_clone}"
+              echo "  UDI:           ${UDI}"
+
+              for ROLE in worker master; do
+                cat <<EOF | oc apply -f -
+              apiVersion: machineconfiguration.openshift.io/v1
+              kind: PinnedImageSet
+              metadata:
+                name: devspaces-images-${ROLE}
+                labels:
+                  machineconfiguration.openshift.io/role: ${ROLE}
+              spec:
+                pinnedImages:
+                - name: ${che_code}
+                - name: ${traefik}
+                - name: ${project_clone}
+                - name: ${UDI}
+              EOF
+                echo "PinnedImageSet devspaces-images-${ROLE} applied"
+              done
+
+              echo "Done — images will be pre-pulled by MCO"
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+{{- end }}

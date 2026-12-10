@@ -12,3 +12,5 @@ subscription:
 cheCluster:
   name: devspaces
   namespace: openshift-devspaces
+pinnedImages:
+  udi: quay.io/devfile/universal-developer-image:ubi8-latest
