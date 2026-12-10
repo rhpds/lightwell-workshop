@@ -161,6 +161,10 @@ spec:
                             value: /tmp
                           - name: XDG_DATA_HOME
                             value: /tmp
+                          - name: OTEL_EXPORTER_OTLP_ENDPOINT
+                            value: {{ .Values.sdlc.tracing.endpoint | quote }}
+                          - name: OTEL_RESOURCE_ATTRIBUTES
+                            value: "lightwell.guid=${GUID},lightwell.component=adapt-plan,lightwell.mode=${MODE},lightwell.run=${RUN_ID}"
                           - name: FAILURE_BUNDLE_PATH
                             value: /workspace/lightwell-failure-bundle.json
                           - name: ADAPT_PLAN_TIMEOUT_SEC
