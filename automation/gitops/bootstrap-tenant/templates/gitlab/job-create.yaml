@@ -314,9 +314,19 @@ spec:
               }
 
               {{- range .Values.gitlab.appSeeds }}
-              APP_PROJECT_ID=$(seed_app "{{ .name }}" "{{ .sourceRepo }}" "{{ .sourceRef }}" {{ if .policy }}'{{ .policy | toJson }}'{{ else }}''{{ end }} | tail -1)
-              set_label_priorities "${APP_PROJECT_ID}"
+              seed_app "{{ .name }}" "{{ .sourceRepo }}" "{{ .sourceRef }}" {{ if .policy }}'{{ .policy | toJson }}'{{ else }}''{{ end }}
               {{- end }}
+
+              echo "Setting label priorities on all app projects..."
+              for APP_PATH in {{ range .Values.gitlab.appSeeds }}"{{ $.Values.gitlab.group | default (printf "acme-%s" $.Values.guid) }}/{{ .name }}" {{ end }}; do
+                APP_ENC=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=''))" "${APP_PATH}")
+                APP_PID=$(curl -sk -H "PRIVATE-TOKEN: ${ROOT_TOKEN}" \
+                  "${GITLAB_HOST}/api/v4/projects/${APP_ENC}" | python3 -c "import json,sys; print(json.load(sys.stdin).get('id',''))" || true)
+                if [ -n "${APP_PID}" ]; then
+                  set_label_priorities "${APP_PID}"
+                  echo "  ${APP_PATH}: priorities set"
+                fi
+              done
 
               {{- if .Values.apps.enabled }}
               echo "Seeding deployment manifests repo..."
