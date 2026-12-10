@@ -73,11 +73,21 @@
       ) }}
 
 - name: "M2 | Publish the Lightwell remediation"
-  ansible.builtin.command:
-    cmd: >-
-      {{ repo_path }}/ao-trigger-helper/publish-remediation.sh
-      com.fasterxml.jackson.core:jackson-databind:2.13.5
-      {{ m2_suffix }} "Jackson Databind"
+  # ansible-core refuses a module result that contains a string it cannot
+  # encode as UTF-8 ("Refusing to deserialize an invalid UTF8 string value"),
+  # and this script prints text that came back from curl — TPA advisory
+  # titles, most directly. Sanitise at the task boundary so the result is
+  # encodable whatever an upstream service returns. `-c` drops the offending
+  # bytes; `pipefail` keeps the script's exit status as the task's.
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      filter=(iconv -f utf-8 -t utf-8 -c)
+      command -v iconv >/dev/null 2>&1 || filter=(python3 -c 'import sys; sys.stdout.buffer.write(sys.stdin.buffer.read().decode("utf-8", "replace").encode("utf-8"))')
+      {{ repo_path }}/ao-trigger-helper/publish-remediation.sh \
+        com.fasterxml.jackson.core:jackson-databind:2.13.5 \
+        {{ m2_suffix }} "Jackson Databind" 2>&1 | "${filter[@]}"
+    executable: /bin/bash
   environment:
     GUID: "{{ tenant_guid }}"
     KUBECONFIG: "{{ k8s_kubeconfig | default(omit) }}"

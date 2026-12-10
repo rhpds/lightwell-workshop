@@ -480,7 +480,15 @@ TITLE_WIDTH=$((TERM_WIDTH - FIXED_COLS))
 if [ "${TITLE_WIDTH}" -lt 20 ]; then TITLE_WIDTH=20; fi
 
 printf "  %-18s %-16s %-15s %s\n" "ADVISORY" "CVE" "CVSS" "TITLE"
-printf "  %-18s %-16s %-15s %s\n" "──────────────────" "────────────────" "───────────────" "$(printf '%*s' "${TITLE_WIDTH}" '' | tr ' ' '─')"
+# Build the rule from a literal instead of `tr ' ' '─'`. tr is byte-oriented
+# outside a UTF-8 locale (LC_ALL=C is normal for non-interactive shells), so it
+# maps each blank to the first byte of '─' (0xE2) and the line stops being
+# valid UTF-8. The e2e run then dies on ansible-core refusing the module
+# result ("Refusing to deserialize an invalid UTF8 string value"), not on a
+# real failure: the advisory table must stay encodable whatever the locale.
+printf -v TITLE_RULE '%*s' "${TITLE_WIDTH}" ''
+TITLE_RULE=${TITLE_RULE// /─}
+printf "  %-18s %-16s %-15s %s\n" "──────────────────" "────────────────" "───────────────" "${TITLE_RULE}"
 
 PUBLISHED=0
 SKIPPED=0
