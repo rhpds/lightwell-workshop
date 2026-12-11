@@ -69,7 +69,16 @@ mlflow:
   # Deliberately excluded: sql.execute, Plugin.*, Auth.*, Config.*, Env.*,
   # FileSystem.*, State.transform, AISDK.hook, InstanceStore.load,
   # Flock.*, ModelsDev.*, Project*.
-  keepSpanPattern: "^(Session|LLM|Provider|SystemPrompt|MCP|MessageV2|http\\.|ToolRegistry\\.(tools|describeTask))"
+  #
+  # NO BACKSLASHES IN THIS PATTERN -- use [.] where you want a literal
+  # dot, never \. OTTL's string lexer rejects \. outright:
+  #   unable to parse OTTL condition ... invalid quoted string ...
+  # and the Collector then refuses the WHOLE config and CrashLoopBackOffs,
+  # which takes Tempo down with it because both pipelines live in the
+  # same collector. Cost a real outage on chwvl; `helm lint` and
+  # `helm template` both pass happily, so the only check that catches
+  # it is the collector actually starting.
+  keepSpanPattern: "^(Session|LLM|Provider|SystemPrompt|MCP|MessageV2|http[.]|ToolRegistry[.](tools|describeTask))"
   # LEAVE EMPTY. Experiment ids are assigned by MLflow and are per
   # workspace, so there is no correct value to template here. The rhoai
   # chart's PostSync hook looks the real id up and patches it into the
