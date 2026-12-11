@@ -131,6 +131,48 @@ oc get ns -l mlflow.opendatahub.io/workspace=true
 oc get otelcol lightwell -n lightwell-observability \
   -o jsonpath='{.spec.config.exporters.otlphttp/mlflow.headers.x-mlflow-experiment-id}{"\n"}'
 
-# 5. Export errors, if any
+# 5. Per-exporter span counters. The cheapest proof the fan-out works:
+#    otlp/tempo and otlphttp/mlflow should both be climbing.
+oc exec -n lightwell-observability deploy/lightwell-collector -- \
+  curl -s localhost:8888/metrics | grep -E '^otelcol_exporter_(sent|send_failed)_spans'
+
+# 6. Export errors, if any
 oc logs -n lightwell-observability deploy/lightwell-collector | grep -i mlflow
 ```
+
+### Reading the traces back over the API
+
+Three traps, in the order they will catch you. A pod with a ServiceAccount
+bound to `mlflow-operator-mlflow-integration` can run all of these.
+
+**The trace search is a 3.0 API and `locations` must be objects.** The plain
+form returns `{}` — not an error, just silently nothing — so it looks exactly
+like "no traces arrived":
+
+```bash
+# WRONG: always returns {} even when traces exist
+-d '{"locations":["1"],"max_results":20}'
+
+# RIGHT
+-d '{"locations":[{"type":"MLFLOW_EXPERIMENT",
+                   "mlflow_experiment":{"experiment_id":"1"}}],"max_results":20}'
+```
+
+```bash
+curl -s --cacert /var/run/secrets/kubernetes.io/serviceaccount/service-ca.crt \
+  -H "Authorization: Bearer $(cat /var/run/secrets/kubernetes.io/serviceaccount/token)" \
+  -H 'X-MLflow-Workspace: lightwell-observability' -H 'Content-Type: application/json' \
+  -X POST -d '{"locations":[{"type":"MLFLOW_EXPERIMENT","mlflow_experiment":{"experiment_id":"1"}}],"max_results":50}' \
+  https://mlflow.redhat-ods-applications.svc:8443/mlflow/api/3.0/mlflow/traces/search
+```
+
+**`UNAUTHENTICATED` usually means your debug pod is stale, not that RBAC is
+wrong.** A long-lived `sleep`-ing pod's projected token stops being accepted
+(`Authentication with the Kubernetes API failed`) well before you expect.
+Recreate the pod and re-run rather than re-grading the bindings.
+
+**Check for an `error` key before trusting a count.** Both of the above return
+HTTP 200 with a body that has no `traces` key, so a script doing
+`d.get('traces', [])` reports `0` for an auth failure and for a bad query
+shape alike. That is three different causes presenting as "the traces are not
+arriving" while ingest is perfectly healthy.
