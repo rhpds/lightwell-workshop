@@ -6,10 +6,16 @@ description: >-
   OTLP traces from the OpenCode agents. Also repoints the shared Lightwell
   collector at the MLflow experiment once that experiment exists.
 type: application
-version: 0.1.0
+version: 0.2.0
 appVersion: "1.0.0"
 
 # WHEN YOU EDIT THE EXPERIMENT HOOK SCRIPT, BUMP THIS VERSION.
-# The hook Job name hashes .Chart.Version, so without a bump the Job that
-# already ran last time is what stays on the cluster and the new script
-# never executes.
+#
+# Not because of the Job name -- hook-delete-policy: BeforeHookCreation
+# already recreates the Job with the current spec on every sync. The
+# problem is getting a sync to happen AT ALL: editing only the hook
+# script changes no managed resource, so Argo sees no diff and runs no
+# sync, and the Application sits Synced and Healthy at the new revision
+# with the old behaviour. templates/hook-anchor.yaml hashes this version
+# into an annotation so a bump is a diff, a diff is a sync, and a sync
+# runs the hook.

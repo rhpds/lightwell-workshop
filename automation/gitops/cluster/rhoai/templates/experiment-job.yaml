@@ -114,9 +114,10 @@ subjects:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  # The name hashes the chart version and the hook's inputs, so editing
-  # the script below WITHOUT bumping Chart.yaml leaves last run's
-  # finished Job in place and the new script never executes.
+  # The hash only keeps the name stable and readable; it is NOT what
+  # makes the hook re-run. BeforeHookCreation below recreates the Job
+  # with the current spec on every sync, and hook-anchor.yaml is what
+  # ensures a sync happens after a script-only edit.
   name: lightwell-mlflow-experiment-{{ printf "%v|%v|%v" .Chart.Version .Values.tracing.experimentName .Values.tracing.workspace | sha256sum | trunc 8 }}
   namespace: {{ $ns }}
   labels:

@@ -40,9 +40,11 @@ Last updated: 2026-12-09 (ADR-100 bridge resolve on MR merge)
   (2) ingest is `/v1/traces` (no prefix) but the REST API is
   `/mlflow/api/2.0/mlflow/...` (prefix) — both are correct;
   (3) `experiments/search` is POST-only, a GET gets a 404 HTML page;
-  (4) the experiment id is patched in by a PostSync hook and survives
-  only because of `ignoreDifferences` + `RespectIgnoreDifferences` on
-  the observability Application.
+  (4) the experiment id is patched in by a PostSync hook, and it
+  survives because the chart **does not render that header at all** —
+  `ignoreDifferences` + `RespectIgnoreDifferences` were measured here to
+  be insufficient on their own, since they do not protect a field the
+  desired manifest declares.
   No DSCI monitoring patch was needed here — `default-dsci` went
   `Ready=True` by itself with COO in `openshift-operators`.
   → [ADR-101](ADR.md#adr-101--mlflow-from-rhoai-as-a-second-trace-sink-via-collector-fan-out)

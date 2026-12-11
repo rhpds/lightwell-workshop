@@ -77,15 +77,29 @@ MLflow assigns experiment ids at creation time and they are **per workspace**,
 so there is no correct value to template. The PostSync hook looks the real id
 up and patches the collector's exporter header.
 
-Two consequences:
+Keeping that patch alive took two mechanisms, and the obvious one is not
+enough on its own:
 
-- The `lightwell-observability` Application carries an `ignoreDifferences`
-  entry for exactly that JSON pointer, plus `RespectIgnoreDifferences=true`.
-  Without both, `selfHeal` reverts the patch on the next sync.
-- The collector ships with the header **empty**, not `"0"`. Empty makes MLflow
-  answer `422` and the collector log it. `"0"` would be *accepted* — a
-  wrong-but-valid id returns `200` — so spans would be filed under the Default
-  experiment while every counter reported success and the UI stayed empty.
+1. **The chart does not render the header at all.** This is what actually
+   works. Three-way merge only deletes a live field that appears in
+   `last-applied`, so once the template stops declaring
+   `x-mlflow-experiment-id`, the hook's value survives later syncs.
+
+2. **`ignoreDifferences` on that JSON pointer**, so the now-undeclared live
+   field does not read as `OutOfSync`.
+
+> **`ignoreDifferences` + `RespectIgnoreDifferences` alone DO NOT work here.**
+> Measured on `chwvl`, not assumed: with both set on the Application and the
+> pointer correctly escaped (`otlphttp~1mlflow`), a sync still reset a patched
+> id of `1` back to the templated value. `RespectIgnoreDifferences` does not
+> protect a field that the desired manifest itself declares.
+
+Rendering the header *empty* is not a safe middle ground either: MLflow treats
+an empty value as missing and 422s the batch (`Field required`). That is still
+far better than `"0"`, which would be **accepted** — a wrong-but-valid id
+returns `200`, so spans would be filed under the Default experiment while every
+counter reported success and the UI stayed empty. There is no
+`x-mlflow-experiment-name` alternative; the id header is strictly required.
 
 ## Not needed on this cluster: the DSCI monitoring patch
 

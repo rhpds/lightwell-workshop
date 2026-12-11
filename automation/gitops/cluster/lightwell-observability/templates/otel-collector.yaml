@@ -65,19 +65,35 @@ spec:
           # The workspace IS a namespace, and it must carry the label
           # mlflow.opendatahub.io/workspace=true -- see namespace.yaml.
           X-MLflow-Workspace: {{ .Values.namespace | quote }}
-          # DELIBERATELY EMPTY BY DEFAULT, and this differs from the
-          # upstream openclaw chart that defaults it to "0". An id is
-          # assigned by MLflow at creation time, so it cannot be
-          # templated; the rhoai chart's experiment hook looks the real
-          # one up and patches it in here.
-          #
-          # Empty means MLflow rejects the batch with 422 and the
-          # collector logs it. "0" would be ACCEPTED -- a wrong-but-valid
-          # id returns HTTP 200, so the spans would be filed under the
-          # Default experiment, the collector's sent-spans counter would
-          # climb, and the UI would look empty with nothing reporting an
-          # error. A loud 422 until the hook runs is the better failure.
+          {{- if .Values.mlflow.experimentId }}
           x-mlflow-experiment-id: {{ .Values.mlflow.experimentId | quote }}
+          {{- else }}
+          # x-mlflow-experiment-id IS DELIBERATELY NOT RENDERED HERE.
+          #
+          # MLflow assigns experiment ids at creation time, so there is no
+          # value to template; the rhoai chart's PostSync hook looks the
+          # real one up and patches it in. The question is only how to
+          # stop Argo putting it back.
+          #
+          # ignoreDifferences + RespectIgnoreDifferences ON THEIR OWN DO
+          # NOT DO IT, which is the counter-intuitive part and was
+          # measured here, not assumed: with both set on the Application
+          # and the pointer spelled correctly (otlphttp~1mlflow), a sync
+          # still reset a patched id of "1" back to the templated value
+          # one sync later. RespectIgnoreDifferences does not protect a
+          # field the desired manifest itself declares.
+          #
+          # Omitting the key is what actually works. Three-way merge only
+          # deletes a live field that is in last-applied, so once this
+          # chart stops declaring it, the hook's value survives every
+          # later sync. ignoreDifferences is still needed alongside, to
+          # stop the now-undeclared live field reading as OutOfSync.
+          #
+          # Rendering it empty would NOT be a safe middle ground either:
+          # MLflow treats an empty header as absent and 422s the batch
+          # (verified -- "Field required"). Set .Values.mlflow.experimentId
+          # only to pin a specific experiment and bypass the hook.
+          {{- end }}
 {{- end }}
       debug:
         verbosity: basic
