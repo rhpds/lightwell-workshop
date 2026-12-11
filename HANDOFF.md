@@ -25,6 +25,26 @@ Last updated: 2026-12-09 (ADR-100 bridge resolve on MR merge)
 
 ## Recently done
 
+- **PAUSED 11 Dec — MLflow is not currently wanted.** The work below is
+  **still deployed and running** on `v2-main`: RHOAI (operator,
+  dashboard, MLflow, PostgreSQL — roughly 1 CPU / 3Gi / 30Gi PVC) and
+  the MLflow exporter + noise filter on the shared collector. That is a
+  deliberate decision, not an oversight; leave it alone unless you need
+  the capacity. To switch it off cleanly, set `rhoai.enabled: false` and
+  `lightwellObservability.mlflow.enabled: false` in
+  `automation/gitops/bootstrap-infra/values.yaml` — Argo prunes the
+  RHOAI Application and the collector reverts to Tempo-only, with the
+  code left in git. Snapshot branches to resume from:
+  [`feat/rhoai-mlflow-agent-traces`](https://github.com/rhpds/lightwell-workshop/tree/feat/rhoai-mlflow-agent-traces)
+  here, and `feat/mlflow-trace-export` in `blues-man/lw-sdlc-opencode`
+  (prompt/response capture — stdlib-only OTLP exporter, needs an
+  `sdlc-opencode` image rebuild to take effect).
+  Two items were never built: per-tenant workspaces/experiments and
+  RHOAI dashboard RBAC. Both are blocked on the same constraint —
+  bootstrap-infra does not know tenant guids, and MLflow authorises per
+  namespace, so per-tenant visibility needs a collector in the tenant
+  chart.
+
 - **MLflow from RHOAI as a second trace sink (11 Dec, ADR-101).** New
   chart `automation/gitops/cluster/rhoai` — rhods-operator `stable-3.x`
   (3.5.5), a DataScienceCluster with only `mlflowoperator` + `dashboard`
