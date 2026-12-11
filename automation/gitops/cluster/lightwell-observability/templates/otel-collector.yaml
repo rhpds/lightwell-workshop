@@ -25,6 +25,42 @@ spec:
           - key: lightwell.cluster
             value: lightwell
             action: upsert
+{{- if and .Values.mlflow.enabled .Values.mlflow.filterNoise }}
+      {{/*
+      Keep MLflow readable. APPLIED TO THE MLflow PIPELINE ONLY -- Tempo
+      still gets every span, so nothing is lost for forensics.
+
+      WHY. Measured on chwvl: one agent session answering a ONE-WORD
+      prompt produced 425 spans, and a quiet OpenCode emitted 1313 spans
+      across 228 "traces". The breakdown of that 425:
+
+        sql.execute              53   OpenCode's local SQLite bookkeeping
+        Plugin.load/add/trigger  93   plugin bootstrap, every invocation
+        Auth.all / Auth.get      47   credential lookups
+        Config.get + readJson    44   config and file reads
+        AISDK.hook               35   SDK hook registration
+        State.transform          27
+
+      None of that is the agent reasoning; it is OpenCode starting up.
+      Worse, 182 sql.execute spans arrive with NO parent, so MLflow files
+      each as its own single-span trace -- 197 of the 228 traces were
+      that. The real sessions were 2 traces out of 228.
+
+      AN ALLOW-LIST, NOT A DENY-LIST, and deliberately so: OpenCode adds
+      span names between releases, and a deny-list silently re-floods the
+      UI on upgrade while an allow-list silently drops something you can
+      notice and add. The cost is that a genuinely new interesting span
+      needs adding here.
+
+      Spans are dropped when the condition is TRUE, hence the `not`.
+      */}}
+      filter/mlflow-noise:
+        # ignore: a malformed condition must not take the pipeline down.
+        error_mode: ignore
+        traces:
+          span:
+            - 'not IsMatch(name, "{{ .Values.mlflow.keepSpanPattern }}")'
+{{- end }}
     exporters:
       otlp/tempo:
         # OpenShift multitenancy puts OTLP on the gateway (TLS, no client cert).
@@ -99,14 +135,31 @@ spec:
         verbosity: basic
     service:
       extensions: [bearertokenauth]
+      {{/*
+      TWO pipelines off ONE receiver, not one pipeline with two
+      exporters. Processors are per-pipeline in the Collector, so the
+      MLflow noise filter can only be applied by giving MLflow its own
+      pipeline. The otlp receiver feeds both; the agents still post to a
+      single endpoint and know nothing about this.
+
+      The split is also what keeps the filter honest: Tempo is the
+      complete record (every sql.execute included) and MLflow is the
+      readable view. Debug stays on the Tempo side so the logged span
+      count reflects what actually arrived, not what survived filtering.
+      */}}
       pipelines:
         traces:
           receivers: [otlp]
           processors: [resource, batch]
-          # Fan-out, not a switch. Tempo keeps the cluster-wide view the
-          # Perses dashboard reads; MLflow gets the same spans as agent
-          # traces. A failing exporter does not block its siblings --
-          # each has its own queue -- so Tempo is unaffected while RHOAI
-          # is still installing.
-          exporters: [otlp/tempo{{ if .Values.mlflow.enabled }}, otlphttp/mlflow{{ end }}, debug]
+          exporters: [otlp/tempo, debug]
+{{- if .Values.mlflow.enabled }}
+        traces/mlflow:
+          receivers: [otlp]
+          # resource BEFORE filter so lightwell.* is set either way, and
+          # batch LAST so batches are formed from surviving spans only.
+          processors: [resource{{ if .Values.mlflow.filterNoise }}, filter/mlflow-noise{{ end }}, batch]
+          # A failing exporter does not block its siblings -- each has
+          # its own queue -- so Tempo is unaffected while RHOAI installs.
+          exporters: [otlphttp/mlflow]
+{{- end }}
 {{- end }}

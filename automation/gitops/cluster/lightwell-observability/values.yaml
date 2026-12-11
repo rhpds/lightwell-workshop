@@ -45,6 +45,31 @@ mlflow:
   service: https://mlflow.redhat-ods-applications.svc:8443
   # Shipped prefixed by rhods-operator 3.5; see mlflow-writer-rbac.yaml.
   integrationClusterRole: mlflow-operator-mlflow-integration
+
+  # Drop OpenCode's bootstrap chatter before it reaches MLflow. Tempo is
+  # unaffected -- see the filter in otel-collector.yaml for the span
+  # counts that motivated this.
+  filterNoise: true
+  # ALLOW-LIST of span names to keep. Anything not matching is dropped
+  # from the MLflow pipeline only.
+  #
+  #   Session*        the agent session itself (SessionPrompt, SessionTools,
+  #                   SessionStatus, SessionRunState, SessionHttpApi, ...)
+  #   LLM*            LLM.run and LLMRequestPrep.prepare
+  #   Provider*       model/provider resolution
+  #   SystemPrompt*   system prompt assembly
+  #   MCP*            MCP tool discovery
+  #   MessageV2       message paging
+  #   ToolRegistry.tools / .describeTask  -- the tool CHOICES, but not
+  #                   ToolRegistry.register, which fires once per tool at
+  #                   startup and is pure noise
+  #   http.*          real inbound/outbound HTTP, the only spans that
+  #                   carry any attributes at all today
+  #
+  # Deliberately excluded: sql.execute, Plugin.*, Auth.*, Config.*, Env.*,
+  # FileSystem.*, State.transform, AISDK.hook, InstanceStore.load,
+  # Flock.*, ModelsDev.*, Project*.
+  keepSpanPattern: "^(Session|LLM|Provider|SystemPrompt|MCP|MessageV2|http\\.|ToolRegistry\\.(tools|describeTask))"
   # LEAVE EMPTY. Experiment ids are assigned by MLflow and are per
   # workspace, so there is no correct value to template here. The rhoai
   # chart's PostSync hook looks the real id up and patches it into the
