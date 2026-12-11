@@ -36,6 +36,49 @@ spec:
           authenticator: bearertokenauth
         tls:
           insecure_skip_verify: true
+{{- if .Values.mlflow.enabled }}
+      otlphttp/mlflow:
+        # THE MLflow SERVICE, NOT THE RHOAI GATEWAY. The gateway serves
+        # MLflow under a /mlflow prefix and its /v1/traces legitimately
+        # 404s, which is the trap that makes people conclude RHOAI MLflow
+        # has no OTLP ingest at all. It does -- it is on the Service.
+        # Note the two paths pull in OPPOSITE directions:
+        #   <svc>/v1/traces                 -> spans   (no prefix)
+        #   <svc>/mlflow/api/2.0/mlflow/... -> the API (prefix) -- that is
+        #                                      what the experiment hook in
+        #                                      the rhoai chart calls.
+        endpoint: {{ .Values.mlflow.service | quote }}
+        traces_endpoint: {{ printf "%s/v1/traces" .Values.mlflow.service | quote }}
+        # LOAD-BEARING. gzip makes MLflow answer HTTP 400.
+        compression: none
+        auth:
+          authenticator: bearertokenauth
+        # service-ca, not insecure_skip_verify as the Tempo exporter above
+        # uses: the MLflow Service presents a service-ca signed cert and
+        # the bundle is already mounted in every pod.
+        tls:
+          ca_file: /var/run/secrets/kubernetes.io/serviceaccount/service-ca.crt
+        headers:
+          # Both are required. Without the workspace MLflow answers 400;
+          # without an experiment id, 422.
+          #
+          # The workspace IS a namespace, and it must carry the label
+          # mlflow.opendatahub.io/workspace=true -- see namespace.yaml.
+          X-MLflow-Workspace: {{ .Values.namespace | quote }}
+          # DELIBERATELY EMPTY BY DEFAULT, and this differs from the
+          # upstream openclaw chart that defaults it to "0". An id is
+          # assigned by MLflow at creation time, so it cannot be
+          # templated; the rhoai chart's experiment hook looks the real
+          # one up and patches it in here.
+          #
+          # Empty means MLflow rejects the batch with 422 and the
+          # collector logs it. "0" would be ACCEPTED -- a wrong-but-valid
+          # id returns HTTP 200, so the spans would be filed under the
+          # Default experiment, the collector's sent-spans counter would
+          # climb, and the UI would look empty with nothing reporting an
+          # error. A loud 422 until the hook runs is the better failure.
+          x-mlflow-experiment-id: {{ .Values.mlflow.experimentId | quote }}
+{{- end }}
       debug:
         verbosity: basic
     service:
@@ -44,5 +87,10 @@ spec:
         traces:
           receivers: [otlp]
           processors: [resource, batch]
-          exporters: [otlp/tempo, debug]
+          # Fan-out, not a switch. Tempo keeps the cluster-wide view the
+          # Perses dashboard reads; MLflow gets the same spans as agent
+          # traces. A failing exporter does not block its siblings --
+          # each has its own queue -- so Tempo is unaffected while RHOAI
+          # is still installing.
+          exporters: [otlp/tempo{{ if .Values.mlflow.enabled }}, otlphttp/mlflow{{ end }}, debug]
 {{- end }}

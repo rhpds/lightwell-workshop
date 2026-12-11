@@ -6,6 +6,19 @@ metadata:
   labels:
     app.kubernetes.io/part-of: lightwell-infra
     openshift.io/cluster-monitoring: "true"
+    {{- if .Values.mlflow.enabled }}
+    # MLflow is workspace-scoped and a workspace IS a namespace. The
+    # collector posts spans with X-MLflow-Workspace: lightwell-observability,
+    # and MLflow rejects that header with "Workspace '<ns>' not found"
+    # unless this namespace matches the MLflow CR's
+    # workspaceLabelSelector. Half of this is the classic way to end up
+    # staring at an empty Traces tab.
+    mlflow.opendatahub.io/workspace: "true"
+    # A second consumer, not a duplicate of the above: the RHOAI
+    # dashboard's project selector filters on this one, so without it the
+    # workspace exists but cannot be picked in the UI to view the traces.
+    opendatahub.io/dashboard: "true"
+    {{- end }}
   annotations:
     argocd.argoproj.io/sync-wave: "-3"
 {{- end }}

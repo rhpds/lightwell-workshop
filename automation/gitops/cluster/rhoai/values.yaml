@@ -1,0 +1,56 @@
+enabled: true
+
+# stable-3.x resolves to rhods-operator 3.5.5 on OCP 4.22. The MLflow
+# operator component and the mlflow.opendatahub.io/v1 API only exist on
+# 3.x -- do NOT drop to stable-2.25, which has neither. Verify before
+# changing OCP version:
+#   oc get packagemanifest rhods-operator -n openshift-marketplace \
+#     -o jsonpath='{.status.defaultChannel}'
+channel: stable-3.x
+installOperator: true
+
+operatorNamespace: redhat-ods-operator
+# Where the operator puts its own workloads, and where the MLflow CR and
+# its database live.
+applicationsNamespace: redhat-ods-applications
+
+dscName: default-dsc
+
+# The RHOAI console. Not required for trace ingest -- the collector posts
+# straight to the MLflow Service -- but it is the only supported UI for
+# reading the traces back, so it is on by default.
+dashboard:
+  enabled: true
+
+mlflow:
+  enabled: true
+  pgImage: image-registry.openshift-image-registry.svc:5000/openshift/postgresql:15-el9
+  dbStorage: 10Gi
+  artifactStorage: 20Gi
+  # Deterministic rather than randAlphaNum: Argo renders client-side on
+  # every sync, so a random password would be a new password each time and
+  # the Deployment would restart against a database it can no longer open.
+  dbPassword: ""
+
+# Empty = use the cluster's DEFAULT StorageClass; the templates omit
+# storageClassName entirely when this is empty. gp3-csi is the default on
+# the RHDP AWS sandbox this is validated against.
+storageClassName: ""
+
+# The collector that already receives OpenCode's OTLP. This chart does not
+# own it (automation/gitops/cluster/lightwell-observability does) -- it only
+# patches the experiment id into it, because that id is assigned by MLflow
+# at runtime and cannot be templated. See templates/experiment-job.yaml.
+tracing:
+  enabled: true
+  collectorName: lightwell
+  collectorNamespace: lightwell-observability
+  # MLflow is workspace-scoped and the workspace is a NAMESPACE. The
+  # collector's namespace is the workspace, so it must carry the label
+  # mlflow.opendatahub.io/workspace=true -- that label is set by the
+  # lightwell-observability chart, not here.
+  workspace: lightwell-observability
+  experimentName: lightwell-agents
+  # Ships already prefixed on RHOAI 3.5. Do NOT create a bare
+  # `mlflow-integration` role as the 3.3.1 starter kit says.
+  integrationClusterRole: mlflow-operator-mlflow-integration

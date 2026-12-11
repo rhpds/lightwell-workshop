@@ -16,5 +16,46 @@ spec:
       valuesObject:
         enabled: {{ .Values.lightwellObservability.enabled }}
         namespace: {{ .Values.lightwellObservability.namespace }}
+        otel:
+          name: {{ .Values.lightwellObservability.collectorName }}
+        mlflow:
+          # Adds the otlphttp/mlflow exporter beside otlp/tempo. Keep in
+          # step with rhoai.mlflow.enabled: with MLflow absent the
+          # exporter just retries and logs, but there is no point.
+          enabled: {{ and .Values.rhoai.enabled .Values.rhoai.mlflow.enabled }}
+          service: {{ printf "https://mlflow.%s.svc:8443" .Values.rhoai.applicationsNamespace | quote }}
+{{- if and .Values.rhoai.enabled .Values.rhoai.mlflow.enabled }}
+{{/*
+THE EXPERIMENT ID IS THE HOOK'S TO WRITE, NOT ARGO'S.
+
+MLflow assigns the experiment id at creation time, so it cannot be
+templated -- the rhoai chart's PostSync hook looks it up and patches it
+into this collector's exporter headers. But the collector is a resource
+THIS Application manages, so selfHeal reverts that patch on the very
+next sync.
+
+Getting this wrong is worse than a visible failure: MLflow answers HTTP
+200 for any wrong-but-valid id, so the spans are accepted and filed
+under an experiment nobody is looking at, while the collector's
+sent-spans counter climbs and nothing anywhere reports an error.
+*/}}
+  ignoreDifferences:
+    - group: opentelemetry.io
+      kind: OpenTelemetryCollector
+      name: {{ .Values.lightwellObservability.collectorName }}
+      namespace: {{ .Values.lightwellObservability.namespace }}
+      jsonPointers:
+        # ~1 is an escaped "/". The exporter is literally named
+        # "otlphttp/mlflow", and an unescaped slash would silently
+        # address a path that does not exist, ignoring nothing.
+        - /spec/config/exporters/otlphttp~1mlflow/headers/x-mlflow-experiment-id
+{{- end }}
+{{/*
+app-of-apps.syncPolicy already carries RespectIgnoreDifferences=true,
+which the ignoreDifferences above NEEDS. Without it ignoreDifferences
+only suppresses the diff -- the Application stops reading OutOfSync, but
+a sync triggered by anything else in the chart still re-applies every
+manifest, collector included, putting the templated default back.
+*/}}
 {{ include "app-of-apps.syncPolicy" . | indent 2 }}
 {{- end }}

@@ -1,0 +1,39 @@
+{{- if and .Values.enabled .Values.mlflow.enabled }}
+{{/*
+Lets the shared collector authenticate to RHOAI MLflow.
+
+The collector already holds a ServiceAccount token (the bearertokenauth
+extension reads it off the projected volume) and already uses it for the
+Tempo gateway. MLflow checks the SAME token against its own authoriser,
+so the token is not the missing piece -- the binding is. Without it
+MLflow answers 403 PERMISSION_DENIED on every export while Tempo keeps
+working, which reads like an MLflow outage rather than an RBAC gap.
+
+The role is shipped by rhods-operator 3.5 ALREADY PREFIXED as
+mlflow-operator-mlflow-integration. Do NOT hand-create a bare
+`mlflow-integration` ClusterRole: that instruction belongs to the 3.3.1
+starter kit, and on 3.5 it produces a second, empty role that binds
+cleanly and grants nothing.
+
+The subject is the OTel operator's generated SA for the collector --
+`<collector name>-collector`, the same identity tempo-writer-rbac.yaml
+binds. It is not declared anywhere in this chart because the operator
+creates it.
+*/}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: lightwell-mlflow-traces-write
+  labels:
+    app.kubernetes.io/part-of: lightwell-infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ .Values.mlflow.integrationClusterRole }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.otel.name }}-collector
+    namespace: {{ .Values.namespace }}
+{{- end }}

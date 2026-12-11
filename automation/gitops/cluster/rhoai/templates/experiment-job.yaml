@@ -1,0 +1,238 @@
+{{- if and .Values.enabled .Values.mlflow.enabled .Values.tracing.enabled }}
+{{- $ns := .Values.applicationsNamespace }}
+{{/*
+Create the MLflow experiment, then write its real id into the collector.
+
+WHY THIS IS A JOB AND NOT A RESOURCE. An MLflow experiment is not a CR.
+It is created over the MLflow REST API and MLflow assigns the id, so the
+id cannot exist at template time -- but the collector needs it as a
+static header. That makes it a two-step: create-or-find, then patch.
+
+WHY IT LIVES IN THE rhoai CHART AND NOT NEXT TO THE COLLECTOR. The hook
+can only succeed once MLflow is serving, and RHOAI takes several minutes
+to install. Putting it in lightwell-observability would make that
+Application fail and retry for the whole of a fresh provision, turning a
+component that is actually healthy red. Here it sits in the chart whose
+own install is the thing being waited on. The cost is that this chart
+reaches into another chart's namespace to patch one field -- which is
+why that field, and only that field, is listed under ignoreDifferences
+on the lightwell-observability Application in bootstrap-infra.
+
+WHY NOT JUST DEFAULT THE ID TO "0". Experiment ids are PER WORKSPACE, so
+"experiment 0" is not a stable global meaning -- and MLflow answers HTTP
+200 for a wrong-but-valid id. Guessing therefore files every span under
+somebody else's experiment while every counter says success. The
+collector ships with the header EMPTY so MLflow 422s until this hook has
+run; see otel-collector.yaml.
+
+Create-if-absent: an existing experiment is reused, so a resync does not
+churn the id under a running collector.
+*/}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: lightwell-mlflow-experiment
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/part-of: lightwell-infra
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "0"
+---
+{{/*
+The hook's OWN binding to the MLflow integration role.
+
+EASY TO ASSUME IT INHERITS THIS AND IT DOES NOT. The collector's SA is
+bound to the same role by the lightwell-observability chart, which is
+what lets the collector POST spans. This Job runs as a DIFFERENT
+ServiceAccount, so without its own binding the experiment API returns
+403 PERMISSION_DENIED -- and the script below reports that as "could not
+create or find experiment", which points at the service being down
+rather than at the one identity that lacked the grant.
+*/}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: lightwell-mlflow-experiment
+  labels:
+    app.kubernetes.io/part-of: lightwell-infra
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "0"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ .Values.tracing.integrationClusterRole }}
+subjects:
+  - kind: ServiceAccount
+    name: lightwell-mlflow-experiment
+    namespace: {{ $ns }}
+---
+{{/*
+Patching the collector is a cross-namespace write, so this is a
+ClusterRole rather than a Role in the applications namespace.
+*/}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: lightwell-mlflow-experiment-collector
+  labels:
+    app.kubernetes.io/part-of: lightwell-infra
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "0"
+rules:
+  - apiGroups: ["opentelemetry.io"]
+    resources: ["opentelemetrycollectors"]
+    verbs: ["get", "list", "patch", "update"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "create", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: lightwell-mlflow-experiment-collector
+  labels:
+    app.kubernetes.io/part-of: lightwell-infra
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "0"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: lightwell-mlflow-experiment-collector
+subjects:
+  - kind: ServiceAccount
+    name: lightwell-mlflow-experiment
+    namespace: {{ $ns }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  # The name hashes the chart version and the hook's inputs, so editing
+  # the script below WITHOUT bumping Chart.yaml leaves last run's
+  # finished Job in place and the new script never executes.
+  name: lightwell-mlflow-experiment-{{ printf "%v|%v|%v" .Chart.Version .Values.tracing.experimentName .Values.tracing.workspace | sha256sum | trunc 8 }}
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/part-of: lightwell-infra
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      serviceAccountName: lightwell-mlflow-experiment
+      restartPolicy: Never
+      containers:
+        - name: experiment
+          image: image-registry.openshift-image-registry.svc:5000/openshift/cli:latest
+          env:
+            - name: WORKSPACE
+              value: {{ .Values.tracing.workspace | quote }}
+            - name: EXP_NAME
+              value: {{ .Values.tracing.experimentName | quote }}
+            - name: COLLECTOR
+              value: {{ .Values.tracing.collectorName | quote }}
+            - name: COLLECTOR_NS
+              value: {{ .Values.tracing.collectorNamespace | quote }}
+            - name: MLFLOW_SVC
+              value: {{ printf "https://mlflow.%s.svc:8443" $ns | quote }}
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -uo pipefail
+              TOKEN=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)
+              CA=/var/run/secrets/kubernetes.io/serviceaccount/service-ca.crt
+
+              # The REST API is on the SAME host as trace ingest but under
+              # the /mlflow prefix, and the prefix pulls the opposite way
+              # to ingest -- see otel-collector.yaml. Dropping it returns a
+              # 404 HTML page rather than an MLflow error, which looks like
+              # the wrong host and sends you debugging DNS.
+              API="$MLFLOW_SVC/mlflow/api/2.0/mlflow"
+              hdr=(-H "Authorization: Bearer $TOKEN" -H "X-MLflow-Workspace: $WORKSPACE" -H 'Content-Type: application/json')
+
+              get_id() {
+                curl -s --cacert "$CA" -m 30 "${hdr[@]}" \
+                  "$API/experiments/get-by-name?experiment_name=$EXP_NAME" 2>/dev/null \
+                | python3 -I -c "
+              import json,sys
+              try: d=json.load(sys.stdin)
+              except Exception: sys.exit(1)
+              i=(d.get('experiment') or {}).get('experiment_id')
+              print(i) if i else sys.exit(1)
+              " 2>/dev/null
+              }
+
+              # ONE RETRY LOOP AROUND find-then-create, NOT a separate
+              # readiness probe first. Two preconditions land at different
+              # times and neither has a clean endpoint to poll:
+              #   1. MLflow runs a DB migration on first boot, so the
+              #      Service accepts connections before the API answers.
+              #   2. The namespace must already carry
+              #      mlflow.opendatahub.io/workspace=true, or EVERY call
+              #      returns 404 RESOURCE_DOES_NOT_EXIST "Workspace not
+              #      found" -- including the ones you would probe with.
+              # There is no status to read for either, so just do the real
+              # work until it takes.
+              #
+              # Do NOT "simplify" this to a GET on experiments/search:
+              # that route is POST-only and a GET returns a 404 HTML page,
+              # so a probe written that way never goes ready and the hook
+              # spins until backoffLimit with the service perfectly
+              # healthy. Measured on chwvl.
+              ID=""
+              for i in $(seq 1 60); do
+                ID=$(get_id || true)
+                if [ -n "${ID:-}" ]; then
+                  echo "experiment $EXP_NAME already exists"
+                  break
+                fi
+                echo "creating experiment $EXP_NAME in workspace $WORKSPACE ($i/60)"
+                curl -s --cacert "$CA" -m 30 -X POST "${hdr[@]}" \
+                  -d "{\"name\":\"$EXP_NAME\"}" "$API/experiments/create" >/dev/null 2>&1 || true
+                ID=$(get_id || true)
+                if [ -n "${ID:-}" ]; then break; fi
+                sleep 10
+              done
+
+              if [ -z "${ID:-}" ]; then
+                echo "ERROR: could not create or find experiment $EXP_NAME." >&2
+                echo "Check that namespace $WORKSPACE carries the label" >&2
+                echo "mlflow.opendatahub.io/workspace=true (otherwise every call" >&2
+                echo "fails 'Workspace not found'), and that this Job's SA is bound" >&2
+                echo "to {{ .Values.tracing.integrationClusterRole }}." >&2
+                exit 1
+              fi
+              echo "experiment id: $ID"
+
+              CUR=$(oc get opentelemetrycollector "$COLLECTOR" -n "$COLLECTOR_NS" \
+                     -o jsonpath='{.spec.config.exporters.otlphttp/mlflow.headers.x-mlflow-experiment-id}' 2>/dev/null || true)
+              if [ "$CUR" = "$ID" ]; then
+                echo "collector $COLLECTOR_NS/$COLLECTOR already points at $ID"
+                exit 0
+              fi
+              oc patch opentelemetrycollector "$COLLECTOR" -n "$COLLECTOR_NS" --type merge \
+                -p "{\"spec\":{\"config\":{\"exporters\":{\"otlphttp/mlflow\":{\"headers\":{\"x-mlflow-experiment-id\":\"${ID}\"}}}}}}" \
+                && echo "collector $COLLECTOR_NS/$COLLECTOR repointed to experiment $ID"
+
+              # Record it so a later render can pin the id without a lookup.
+              oc create configmap lightwell-mlflow-experiment -n "$COLLECTOR_NS" \
+                --from-literal=experimentId="$ID" \
+                --from-literal=experimentName="$EXP_NAME" \
+                --from-literal=workspace="$WORKSPACE" \
+                --dry-run=client -o yaml | oc apply -f - >/dev/null 2>&1 || true
+          resources:
+            requests: {cpu: 20m, memory: 96Mi}
+            limits: {cpu: "1", memory: 512Mi}
+{{- end }}

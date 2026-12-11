@@ -1,0 +1,15 @@
+apiVersion: v2
+name: rhoai
+description: >-
+  Red Hat OpenShift AI operator, a DataScienceCluster trimmed to the MLflow
+  operator, and the singleton MLflow CR (plus its PostgreSQL) that receives
+  OTLP traces from the OpenCode agents. Also repoints the shared Lightwell
+  collector at the MLflow experiment once that experiment exists.
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+
+# WHEN YOU EDIT THE EXPERIMENT HOOK SCRIPT, BUMP THIS VERSION.
+# The hook Job name hashes .Chart.Version, so without a bump the Job that
+# already ran last time is what stays on the cluster and the new script
+# never executes.

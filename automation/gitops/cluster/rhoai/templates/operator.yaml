@@ -1,0 +1,37 @@
+{{- if and .Values.enabled .Values.installOperator }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.operatorNamespace }}
+  labels:
+    app.kubernetes.io/part-of: lightwell-infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+---
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: rhods-operator
+  namespace: {{ .Values.operatorNamespace }}
+  labels:
+    app.kubernetes.io/part-of: lightwell-infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec: {}
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: rhods-operator
+  namespace: {{ .Values.operatorNamespace }}
+  labels:
+    app.kubernetes.io/part-of: lightwell-infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  name: rhods-operator
+  channel: {{ .Values.channel }}
+  source: redhat-operators
+  sourceNamespace: openshift-marketplace
+  installPlanApproval: Automatic
+{{- end }}

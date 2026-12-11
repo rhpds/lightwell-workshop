@@ -1,0 +1,140 @@
+{{- if and .Values.enabled .Values.mlflow.enabled }}
+{{- $ns := .Values.applicationsNamespace }}
+{{- $pw := .Values.mlflow.dbPassword | default (printf "%s-lightwell-mlflow-db-v1" $ns | sha256sum | trunc 32) }}
+{{/*
+PostgreSQL for the RHOAI MLflow backend store.
+
+WHY WE SHIP A DATABASE AT ALL. The MLflow operator does not provision
+one; spec.backendStoreUriFrom is required and must point at a Secret
+holding a URI it can already reach. No database, no MLflow, and the
+migration Job fails rather than the CR reporting anything useful.
+
+WHY ?sslmode=disable IS IN THE URI AND MUST STAY. The operator requires
+SSL on the backend store by default and the stock OpenShift postgresql
+image does not serve it, so the migration Job dies with
+"server does not support SSL, but SSL was required". Disabling it is
+safe here: the connection never leaves the cluster SDN and goes to a
+Service in the same namespace.
+
+WHY THE PASSWORD IS DERIVED, NOT randAlphaNum. Argo renders Helm
+CLIENT-SIDE on every single sync. randAlphaNum would produce a new
+password each render, so the Secret would churn, the Deployment would
+roll, and the new pod would try to open a PGDATA volume initialised with
+the previous password. sha256sum of a fixed seed is stable across
+renders. Override .Values.mlflow.dbPassword to set it explicitly.
+*/}}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: lightwell-mlflow-db
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/part-of: lightwell-infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+type: Opaque
+stringData:
+  database-user: "mlflow"
+  database-password: {{ $pw | quote }}
+  database-name: "mlflow"
+  backend-store-uri: "postgresql://mlflow:{{ $pw }}@lightwell-mlflow-db.{{ $ns }}.svc.cluster.local:5432/mlflow?sslmode=disable"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: lightwell-mlflow-db
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/part-of: lightwell-infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- if .Values.storageClassName }}
+  storageClassName: {{ .Values.storageClassName }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.mlflow.dbStorage }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lightwell-mlflow-db
+  namespace: {{ $ns }}
+  labels:
+    app: lightwell-mlflow-db
+    app.kubernetes.io/part-of: lightwell-infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  replicas: 1
+  # Recreate, not RollingUpdate: the PVC is ReadWriteOnce, so a second
+  # pod would sit Pending on a volume the first one still holds.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: lightwell-mlflow-db
+  template:
+    metadata:
+      labels:
+        app: lightwell-mlflow-db
+    spec:
+      containers:
+        - name: postgresql
+          image: {{ .Values.mlflow.pgImage }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 5432
+              name: postgresql
+          env:
+            - name: POSTGRESQL_USER
+              valueFrom:
+                secretKeyRef: {name: lightwell-mlflow-db, key: database-user}
+            - name: POSTGRESQL_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: lightwell-mlflow-db, key: database-password}
+            - name: POSTGRESQL_DATABASE
+              valueFrom:
+                secretKeyRef: {name: lightwell-mlflow-db, key: database-name}
+          readinessProbe:
+            exec:
+              command: ["/usr/libexec/check-container"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["/usr/libexec/check-container", "--live"]
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            timeoutSeconds: 10
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {cpu: "1", memory: 2Gi}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/pgsql/data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: lightwell-mlflow-db
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: lightwell-mlflow-db
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/part-of: lightwell-infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  selector:
+    app: lightwell-mlflow-db
+  ports:
+    - name: postgresql
+      port: 5432
+      targetPort: 5432
+{{- end }}

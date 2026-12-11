@@ -32,6 +32,27 @@ otel:
   # The Traces page ignores a TempoMonolithic with multitenancy disabled.
   tenant: lightwell
 
+# Second destination for the SAME spans the collector sends to Tempo.
+# Tempo stays the cluster-wide trace store the Perses dashboard reads;
+# MLflow is where the OpenCode agent sessions are read as agent traces.
+# The MLflow server itself is NOT installed here -- it comes from RHOAI,
+# in automation/gitops/cluster/rhoai. Turn this off and that chart's
+# experiment hook has nothing to patch.
+mlflow:
+  enabled: true
+  # The MLflow Service, not the RHOAI gateway. See otel-collector.yaml for
+  # why the distinction decides whether ingest works at all.
+  service: https://mlflow.redhat-ods-applications.svc:8443
+  # Shipped prefixed by rhods-operator 3.5; see mlflow-writer-rbac.yaml.
+  integrationClusterRole: mlflow-operator-mlflow-integration
+  # LEAVE EMPTY. Experiment ids are assigned by MLflow and are per
+  # workspace, so there is no correct value to template here. The rhoai
+  # chart's PostSync hook looks the real id up and patches it into the
+  # collector, and the bootstrap-infra Application ignoreDifferences that
+  # field so selfHeal does not revert it. Pin it only to reproduce a
+  # specific run.
+  experimentId: ""
+
 uiPlugins:
   distributedTracing: true
   monitoringPerses: true

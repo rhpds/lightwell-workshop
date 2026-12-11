@@ -1,0 +1,52 @@
+{{- $rhoai := .Values.rhoai | default dict }}
+{{- if $rhoai.enabled }}
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+{{/*
+Sync wave 2, the SAME wave as lightwell-observability, deliberately.
+
+It is tempting to put RHOAI earlier so the collector can be wired to a
+MLflow that already exists. Do not: Argo waits for a wave to go Healthy
+before starting the next, and RHOAI takes several minutes to install, so
+an earlier wave would park the whole platform behind it. The two are
+independent instead, and the ordering problem is solved inside the rhoai
+chart -- its PostSync hook retries until MLflow answers, then patches
+the collector. Until it does, the collector still exports to Tempo.
+*/}}
+{{ include "app-of-apps.metadata" (dict "name" "rhoai" "namespace" .Values.argocd.namespace "syncWave" "2") }}
+spec:
+  destination:
+    namespace: {{ $rhoai.operatorNamespace }}
+    server: https://kubernetes.default.svc
+  project: default
+  source:
+    path: automation/gitops/cluster/rhoai
+    repoURL: {{ .Values.gitops.repoURL }}
+    targetRevision: {{ .Values.gitops.targetRevision }}
+    helm:
+      valuesObject:
+        enabled: {{ $rhoai.enabled }}
+        channel: {{ $rhoai.channel }}
+        installOperator: {{ $rhoai.installOperator }}
+        operatorNamespace: {{ $rhoai.operatorNamespace }}
+        applicationsNamespace: {{ $rhoai.applicationsNamespace }}
+        dscName: {{ $rhoai.dscName }}
+        storageClassName: {{ $rhoai.storageClassName | quote }}
+        dashboard:
+          enabled: {{ $rhoai.dashboard.enabled }}
+        mlflow:
+          enabled: {{ $rhoai.mlflow.enabled }}
+          dbStorage: {{ $rhoai.mlflow.dbStorage }}
+          artifactStorage: {{ $rhoai.mlflow.artifactStorage }}
+          dbPassword: {{ $rhoai.mlflow.dbPassword | quote }}
+        tracing:
+          enabled: {{ $rhoai.tracing.enabled }}
+          collectorName: {{ .Values.lightwellObservability.collectorName }}
+          collectorNamespace: {{ .Values.lightwellObservability.namespace }}
+          # The workspace IS the collector's namespace -- see the
+          # lightwell-observability chart's namespace.yaml for the label
+          # that makes MLflow accept it.
+          workspace: {{ .Values.lightwellObservability.namespace }}
+          experimentName: {{ $rhoai.tracing.experimentName }}
+{{ include "app-of-apps.syncPolicy" . | indent 2 }}
+{{- end }}

@@ -160,3 +160,43 @@ devspaces:
 lightwellObservability:
   enabled: true
   namespace: lightwell-observability
+  # The OpenTelemetryCollector CR name. Named here as well as in the chart
+  # because the rhoai Application has to tell its experiment hook which
+  # collector to patch, and because the ignoreDifferences below must name
+  # the same object.
+  collectorName: lightwell
+
+# Red Hat OpenShift AI, trimmed to the MLflow operator. MLflow is the
+# second destination for the OpenCode agent traces the collector already
+# sends to Tempo: Tempo keeps the cluster-wide span view, MLflow renders
+# the same spans as agent sessions.
+#
+# Nothing in the tenant chart changes for this. OpenCode and the
+# adapt-plan sandbox already point at the shared collector, so the
+# fan-out happens there and no agent is reconfigured.
+rhoai:
+  enabled: true
+  # stable-3.x -> rhods-operator 3.5.5. The MLflow operator component does
+  # not exist before 3.x.
+  channel: stable-3.x
+  installOperator: true
+  operatorNamespace: redhat-ods-operator
+  # Must match the DSCI's spec.applicationsNamespace: the MLflow CR is
+  # cluster-scoped and resolves its backend-store Secret there.
+  applicationsNamespace: redhat-ods-applications
+  dscName: default-dsc
+  # Empty = the cluster default StorageClass (gp3-csi on the RHDP AWS
+  # sandbox). Set explicitly only where the default is wrong.
+  storageClassName: ""
+  dashboard:
+    enabled: true
+  mlflow:
+    enabled: true
+    dbStorage: 10Gi
+    artifactStorage: 20Gi
+    # Empty = derived deterministically in the chart. Do not set this to a
+    # random value per render; see the note in rhoai/templates/mlflow-db.yaml.
+    dbPassword: ""
+  tracing:
+    enabled: true
+    experimentName: lightwell-agents

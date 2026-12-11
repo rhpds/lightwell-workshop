@@ -1,0 +1,76 @@
+{{- if .Values.enabled }}
+{{/*
+The DataScienceCluster, trimmed to what MLflow trace ingest actually needs.
+
+EVERY COMPONENT IS LISTED EXPLICITLY, including the Removed ones. The v2
+CRD gives managementState no default, so an omitted component is not
+"off" in a way you can read back -- `oc get dsc -o yaml` simply shows
+nothing for it, and the next person cannot tell a deliberate omission
+from a forgotten one. Listing all 17 costs nothing and makes a trim
+reviewable.
+
+WHY mlflowoperator AND dashboard, AND NOTHING ELSE.
+  - mlflowoperator installs the mlflow.opendatahub.io CRD and the
+    controller that reconciles the singleton MLflow CR in
+    templates/mlflow.yaml. It is the whole point of this chart.
+  - dashboard is the only supported way to READ the traces back. Ingest
+    does not need it (the collector posts straight to the MLflow
+    Service), so set dashboard.enabled=false if you only care about
+    collection and want ~1Gi back.
+
+DO NOT add kserve/aigateway here to "make MLflow work". MLflow does not
+depend on them, and aigateway.modelsAsAService in particular is a
+one-way door: the deprecated kserve.modelsAsService field cannot be
+re-enabled once Removed.
+
+spec.components.mlflowoperator.gateway is deliberately UNSET. The DSC
+controller syncs it from the cluster's GatewayConfig; templating a
+domain here would fight that controller on every sync.
+*/}}
+apiVersion: datasciencecluster.opendatahub.io/v2
+kind: DataScienceCluster
+metadata:
+  name: {{ .Values.dscName }}
+  labels:
+    app.kubernetes.io/part-of: lightwell-infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+    # The CRD arrives with the Subscription above, in the same sync.
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  components:
+    mlflowoperator:
+      managementState: Managed
+    dashboard:
+      managementState: {{ if .Values.dashboard.enabled }}Managed{{ else }}Removed{{ end }}
+    aigateway:
+      managementState: Removed
+    aipipelines:
+      managementState: Removed
+    feastoperator:
+      managementState: Removed
+    kserve:
+      managementState: Removed
+    kueue:
+      managementState: Removed
+    llamastackoperator:
+      managementState: Removed
+    mcplifecycleoperator:
+      managementState: Removed
+    modelregistry:
+      managementState: Removed
+    ogx:
+      managementState: Removed
+    ray:
+      managementState: Removed
+    sparkoperator:
+      managementState: Removed
+    trainer:
+      managementState: Removed
+    trainingoperator:
+      managementState: Removed
+    trustyai:
+      managementState: Removed
+    workbenches:
+      managementState: Removed
+{{- end }}

@@ -25,6 +25,28 @@ Last updated: 2026-12-09 (ADR-100 bridge resolve on MR merge)
 
 ## Recently done
 
+- **MLflow from RHOAI as a second trace sink (11 Dec, ADR-101).** New
+  chart `automation/gitops/cluster/rhoai` — rhods-operator `stable-3.x`
+  (3.5.5), a DataScienceCluster with only `mlflowoperator` + `dashboard`
+  Managed, the cluster-scoped singleton `MLflow` CR and its PostgreSQL.
+  **No agent was reconfigured**: the fan-out is a second exporter
+  `otlphttp/mlflow` beside `otlp/tempo` in the collector OpenCode
+  already points at, so the tenant chart is untouched.
+  Four things to know before you touch this, all in
+  [`cluster/rhoai/README.md`](automation/gitops/cluster/rhoai/README.md):
+  (1) without `mlflow.opendatahub.io/workspace=true` on
+  `lightwell-observability`, **every** MLflow call 404s "Workspace not
+  found" — so a 404 does not mean you have the path wrong;
+  (2) ingest is `/v1/traces` (no prefix) but the REST API is
+  `/mlflow/api/2.0/mlflow/...` (prefix) — both are correct;
+  (3) `experiments/search` is POST-only, a GET gets a 404 HTML page;
+  (4) the experiment id is patched in by a PostSync hook and survives
+  only because of `ignoreDifferences` + `RespectIgnoreDifferences` on
+  the observability Application.
+  No DSCI monitoring patch was needed here — `default-dsci` went
+  `Ready=True` by itself with COO in `openshift-operators`.
+  → [ADR-101](ADR.md#adr-101--mlflow-from-rhoai-as-a-second-trace-sink-via-collector-fan-out)
+
 - **Bridge resolves Snow on MR merge, not ArgoCD Healthy (9 Dec,
   ADR-100).** Deleted `maybe_resolve_promoted_apps`,
   `deployment_health_for_app`, `deploy_paths_for_revision` (~-65 lines

@@ -1,0 +1,69 @@
+{{- if and .Values.enabled .Values.mlflow.enabled }}
+{{/*
+The MLflow tracking server that receives OpenCode's agent traces.
+
+HARD CONSTRAINTS, all checked against the CRD shipped by rhods-operator
+3.5.5 rather than taken from the docs:
+
+  - THE CR IS CLUSTER-SCOPED (`oc get crd mlflows.mlflow.opendatahub.io
+    -o jsonpath='{.spec.scope}'` -> Cluster). Do NOT add a namespace:
+    here. It is also a singleton that must be named literally "mlflow";
+    any other name is rejected with
+    "MLflow resource name must be 'mlflow'".
+
+  - backendStoreUriFrom is a LocalObjectReference -- name and key, no
+    namespace -- precisely because the CR is cluster-scoped. The
+    operator resolves it in the RHOAI applications namespace, which is
+    why templates/mlflow-db.yaml puts the Secret there and why
+    .Values.applicationsNamespace must match the DSCI's
+    spec.applicationsNamespace.
+
+  - backendStoreUri and backendStoreUriFrom are MUTUALLY EXCLUSIVE; the
+    API rejects a spec that sets both. Always use the From variant, so
+    the password is not in the CR.
+
+WHY workspaceLabelSelector USES A DEDICATED LABEL. MLflow is
+workspace-scoped and a workspace is a namespace: an API call carrying
+X-MLflow-Workspace: <ns> fails with "Workspace '<ns>' not found" unless
+<ns> matches this selector. Selecting on opendatahub.io/dashboard would
+work, but it would also turn every labelled namespace into an RHOAI Data
+Science Project in the dashboard. The lightwell-observability chart sets
+mlflow.opendatahub.io/workspace=true on the collector's namespace.
+
+spec.storage IS the artifact store (serveArtifacts: true). The backend
+store is PostgreSQL, so this PVC only holds artifacts -- traces
+themselves land in the database.
+*/}}
+apiVersion: mlflow.opendatahub.io/v1
+kind: MLflow
+metadata:
+  # Singleton. Must be literally "mlflow".
+  name: mlflow
+  labels:
+    app.kubernetes.io/part-of: lightwell-infra
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    # The CRD arrives when the DSC turns mlflowoperator Managed, which
+    # happens in an earlier wave of this same sync.
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  backendStoreUriFrom:
+    name: lightwell-mlflow-db
+    key: backend-store-uri
+  workspaceLabelSelector:
+    matchLabels:
+      mlflow.opendatahub.io/workspace: "true"
+  replicas: 1
+  serveArtifacts: true
+  storage:
+    accessModes: [ReadWriteOnce]
+    resources:
+      requests:
+        storage: {{ .Values.mlflow.artifactStorage }}
+    {{- if .Values.storageClassName }}
+    storageClassName: {{ .Values.storageClassName }}
+    {{- end }}
+  resources:
+    requests: {cpu: 200m, memory: 1Gi}
+    limits: {cpu: "2", memory: 4Gi}
+{{- end }}
