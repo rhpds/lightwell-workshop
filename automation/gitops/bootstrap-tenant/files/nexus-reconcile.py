@@ -95,6 +95,12 @@ def create_oci_repo(
     if repo_exists(base, user, password, name):
         print(f"Skip OCI repo (exists): {name}")
         return
+    # Use format=oci (not docker) so the native OCI 1.1 Referrers API
+    # is available. The oci format speaks the same Docker V2 / OCI
+    # Distribution wire protocol — credentials, routes, and pipeline
+    # push/pull commands are unchanged. The referrers endpoint lets
+    # consumers discover attestations without the sha256-<digest>
+    # fallback tag.
     body = {
         "name": name,
         "online": True,
@@ -103,13 +109,13 @@ def create_oci_repo(
             "strictContentTypeValidation": True,
             "writePolicy": "ALLOW",
         },
-        "docker": {
+        "oci": {
             "v1Enabled": False,
             "forceBasicAuth": False,
             "httpPort": port,
         },
     }
-    url = f"{base.rstrip('/')}/service/rest/v1/repositories/docker/hosted"
+    url = f"{base.rstrip('/')}/service/rest/v1/repositories/oci/hosted"
     code, resp = request("POST", url, user, password, body)
     if code in (201, 400):
         print(f"OCI repo {name}: HTTP {code}")
