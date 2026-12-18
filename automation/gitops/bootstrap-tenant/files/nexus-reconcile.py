@@ -73,20 +73,28 @@ def wait_for_nexus(base: str, user: str, password: str) -> None:
 
 
 def enable_docker_realm(base: str, user: str, password: str) -> None:
+    """Enable Docker and OCI Bearer Token Realms.
+
+    The Docker realm is needed for backward compatibility; the OCI realm
+    is required for format=oci repos (which expose the native OCI 1.1
+    Referrers API).
+    """
     url = f"{base.rstrip('/')}/service/rest/v1/security/realms/active"
     code, realms = request("GET", url, user, password)
     if code != 200 or not isinstance(realms, list):
         print(f"WARNING: could not read active realms (HTTP {code})")
         return
-    if "DockerToken" in realms:
-        print("Docker Bearer Token Realm already active")
+    needed = ["DockerToken", "OciBearerToken"]
+    missing = [r for r in needed if r not in realms]
+    if not missing:
+        print("Docker + OCI Bearer Token Realms already active")
         return
-    realms.append("DockerToken")
+    realms.extend(missing)
     code, _ = request("PUT", url, user, password, realms)
     if code in (200, 204):
-        print("Docker Bearer Token Realm enabled")
+        print(f"Bearer Token Realms enabled: {', '.join(missing)}")
     else:
-        print(f"WARNING: enable Docker realm returned {code}")
+        print(f"WARNING: enable realms returned {code}")
 
 
 def create_oci_repo(
@@ -95,6 +103,10 @@ def create_oci_repo(
     if repo_exists(base, user, password, name):
         print(f"Skip OCI repo (exists): {name}")
         return
+    # Use format=oci (not docker) so the native OCI 1.1 Referrers API
+    # is available. The oci format speaks the same Docker V2 / OCI
+    # Distribution wire protocol — credentials, routes, and pipeline
+    # push/pull commands are unchanged.
     body = {
         "name": name,
         "online": True,
@@ -103,13 +115,13 @@ def create_oci_repo(
             "strictContentTypeValidation": True,
             "writePolicy": "ALLOW",
         },
-        "docker": {
+        "oci": {
             "v1Enabled": False,
             "forceBasicAuth": False,
             "httpPort": port,
         },
     }
-    url = f"{base.rstrip('/')}/service/rest/v1/repositories/docker/hosted"
+    url = f"{base.rstrip('/')}/service/rest/v1/repositories/oci/hosted"
     code, resp = request("POST", url, user, password, body)
     if code in (201, 400):
         print(f"OCI repo {name}: HTTP {code}")
