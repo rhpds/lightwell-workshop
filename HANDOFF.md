@@ -8,7 +8,7 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
-Last updated: 2026-12-15 (ADR-104 GitLab rhlw-seed repo)
+Last updated: 2026-12-18 (ADR-105 dependency signature verification)
 
 ## Where the pieces live
 
@@ -25,6 +25,29 @@ Last updated: 2026-12-15 (ADR-104 GitLab rhlw-seed repo)
 | PR failure adapt-plan (plan issue → `/approve-plan` on issue → push onto Renovate MR; Dev Spaces on re-fail) | OpenSpec [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/) · [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction) · [ADR-082](ADR.md#adr-082--one-mr-adapt-plan-approve-on-issue) · [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure) · E2E `qa-automation/test-adapt-plan-flow.sh` · agent/runner in `rhpds/lw-sdlc-opencode` |
 
 ## Recently done
+
+- **Dependency signature verification and attestation (18 Dec, ADR-105).**
+  Two new PaC tasks in all 6 Acme app repos (`.tekton/`):
+  `verify-dependency-signatures` resolves Maven deps and verifies PGP
+  `.asc` signatures (Maven Central) and Sigstore provenance bundles
+  (Lightwell `.rhlw-*`). Reports per-dep status as
+  `integrity_and_identity` (key in trust store), `integrity_only`
+  (valid sig, unknown key), `missing`, or `failed`. Summary split by
+  `maven_central` and `lightwell`. `attest-dependency-report` attaches
+  the full JSON report as a keyless-signed OCI attestation on the built
+  image (predicate type:
+  `https://lightwell.redhat.com/dependency-signatures/v1`). The compact
+  summary is also in the Tekton task result, attested by Chains in the
+  PipelineRun SLSA provenance. **Requires** ConfigMap
+  `maven-trusted-pgp-keys` in `build-{guid}` (provisioned by
+  `bootstrap-tenant/templates/build/trusted-pgp-keys-configmap.yaml`)
+  with armored PGP public keys for major publishers (Jackson, Quarkus,
+  Netty, Vert.x, Apache Commons, Jakarta, Parsson, SmallRye). Without
+  the ConfigMap the task still works — all PGP checks report
+  `integrity_only`. Tested on all 6 apps: 109 identity+integrity, 102
+  integrity_only, 12 missing, 0 failed; Lightwell org.json provenance
+  verified against PNC Provenance Signing Key 1.
+  → [ADR-105](ADR.md#adr-105--dependency-signature-verification-and-attestation-in-the-build-pipeline)
 
 - **GitLab rhlw-seed repo for remediation fixtures (15 Dec, ADR-104).**
   Per-tenant public `rhlw-seed` project seeded from
