@@ -1,0 +1,8 @@
+{{- if .Values.attestationViewer.enabled }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: attestation-viewer-{{ .Values.guid }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+{{- end }}
