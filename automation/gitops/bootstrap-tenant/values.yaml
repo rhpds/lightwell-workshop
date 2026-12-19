@@ -294,6 +294,13 @@ rhlwSeed:
   repoURL: https://github.com/redhat-ads-tech/lb1815-lw-seed.git
   sourceRef: main
 
+# Attestation Viewer — per-tenant web UI for browsing OCI attestations
+attestationViewer:
+  enabled: true
+  image: quay.io/tssc_demos/attestation-viewer:latest
+  # TAS namespace — used to derive cli-server, TUF, and Rekor route hostnames
+  rhtasNamespace: trusted-artifact-signer
+
 # Acme sample app deployment (Argo CD app-of-apps → user-{guid}-app namespace)
 apps:
   enabled: true

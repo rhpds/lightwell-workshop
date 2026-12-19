@@ -1,0 +1,15 @@
+{{- if .Values.attestationViewer.enabled }}
+{{- $rhtasNs := .Values.attestationViewer.rhtasNamespace | default "trusted-artifact-signer" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: attestation-viewer-config
+  namespace: attestation-viewer-{{ .Values.guid }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+data:
+  ATTESTATION_VIEWER_REGISTRY_HOST: "nexus-oci-{{ .Values.guid }}.{{ .Values.deployer.domain }}"
+  ATTESTATION_VIEWER_REGISTRY_SCHEME: "https"
+  ATTESTATION_VIEWER_COSIGN_TUF_MIRROR: "https://tuf-{{ $rhtasNs }}.{{ .Values.deployer.domain }}"
+  ATTESTATION_VIEWER_REKOR_UI_URL: "https://rekor-search-ui-{{ $rhtasNs }}.{{ .Values.deployer.domain }}"
+{{- end }}

@@ -1,0 +1,140 @@
+{{- if .Values.attestationViewer.enabled }}
+{{- $rhtasNs := .Values.attestationViewer.rhtasNamespace | default "trusted-artifact-signer" }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: attestation-viewer
+  namespace: attestation-viewer-{{ .Values.guid }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: attestation-viewer-view
+  namespace: attestation-viewer-{{ .Values.guid }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+subjects:
+  - kind: User
+    name: {{ .Values.username }}
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: ClusterRole
+  name: view
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: attestation-viewer
+  namespace: attestation-viewer-{{ .Values.guid }}
+  labels:
+    app: attestation-viewer
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: attestation-viewer
+  template:
+    metadata:
+      labels:
+        app: attestation-viewer
+    spec:
+      serviceAccountName: attestation-viewer
+      initContainers:
+        # Fetch cosign from the cluster's TAS CLI server at pod startup.
+        - name: fetch-cosign
+          image: registry.access.redhat.com/ubi9:latest
+          command:
+            - sh
+            - -c
+            - |
+              curl -sL http://cli-server.{{ $rhtasNs }}.svc:8080/clients/linux/cosign-amd64.gz | gunzip > /shared/cosign
+              chmod +x /shared/cosign
+              /shared/cosign version
+          volumeMounts:
+            - name: shared-bin
+              mountPath: /shared
+      containers:
+        - name: attestation-viewer
+          image: {{ .Values.attestationViewer.image }}
+          ports:
+            - containerPort: 8080
+              name: http
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: attestation-viewer-config
+          env:
+            - name: HOME
+              value: /tmp
+            - name: ATTESTATION_VIEWER_COSIGN_BIN
+              value: /shared/cosign
+          volumeMounts:
+            - name: shared-bin
+              mountPath: /shared
+              readOnly: true
+          livenessProbe:
+            httpGet:
+              path: /q/health/live
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /q/health/ready
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: shared-bin
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: attestation-viewer
+  namespace: attestation-viewer-{{ .Values.guid }}
+  labels:
+    app: attestation-viewer
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  selector:
+    app: attestation-viewer
+  ports:
+    - port: 8080
+      targetPort: 8080
+      protocol: TCP
+      name: http
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: attestation-viewer
+  namespace: attestation-viewer-{{ .Values.guid }}
+  labels:
+    app: attestation-viewer
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  host: attestation-viewer-{{ .Values.guid }}.{{ .Values.deployer.domain }}
+  to:
+    kind: Service
+    name: attestation-viewer
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+{{- end }}
