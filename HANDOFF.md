@@ -8,7 +8,7 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
-Last updated: 2026-12-18 (ADR-105 dependency signature verification)
+Last updated: 2026-12-19 (ADR-106 attestation viewer per tenant)
 
 ## Where the pieces live
 
@@ -19,12 +19,27 @@ Last updated: 2026-12-18 (ADR-105 dependency signature verification)
 | OpenCode agent prompts, EDA rulebooks, AAP playbooks | `rhpds/lw-sdlc-opencode` — via PR |
 | Acme sample apps (6) | `redhat-ads-tech/{wire-transfer-svc,benefits-mgmt-app,report-generator-app,wire-transfer-audit,wire-transfer-notify,wire-transfer-compliance}` |
 | Lightwell remediation seed | `redhat-ads-tech/lb1815-lw-seed` → per-tenant GitLab `rhlw-seed` (public) |
+| Attestation viewer | `redhat-ads-tech/attestation-viewer` → image `quay.io/tssc_demos/attestation-viewer:latest` |
 | Acme deployment manifests | `redhat-ads-tech/acme-deployment` — Helm chart for Argo CD app-of-apps |
 | Tekton remediation operator helper + docs | this repo — [`remediation-helper/`](remediation-helper/) (scripts + [`docs/`](remediation-helper/docs/)) |
 | Tekton remediation pipeline stages | this repo — [`PIPELINE-FLOW.md`](PIPELINE-FLOW.md) (intake ≠ app; three pipelines) |
 | PR failure adapt-plan (plan issue → `/approve-plan` on issue → push onto Renovate MR; Dev Spaces on re-fail) | OpenSpec [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/) · [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction) · [ADR-082](ADR.md#adr-082--one-mr-adapt-plan-approve-on-issue) · [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure) · E2E `qa-automation/test-adapt-plan-flow.sh` · agent/runner in `rhpds/lw-sdlc-opencode` |
 
 ## Recently done
+
+- **Per-tenant attestation viewer (19 Dec, ADR-106).** Deploys the
+  attestation viewer (`redhat-ads-tech/attestation-viewer`, image
+  `quay.io/tssc_demos/attestation-viewer:latest`) per tenant in
+  namespace `attestation-viewer-{guid}` with Route at
+  `attestation-viewer-{guid}.{domain}`. Quarkus + React app that
+  lists OCI images, enumerates referrers (Chains SLSA provenance,
+  cosign signatures, custom dependency signature reports), decodes
+  Sigstore bundles, and verifies signatures on demand. ConfigMap
+  templated with Nexus host, TUF mirror, Rekor UI — all derived
+  from `attestationViewer.rhtasNamespace`. Init container fetches
+  cosign from TAS cli-server. No multi-tenant auth yet (see
+  `attestation-viewer/docs/multi-tenant-auth-plan.md`).
+  → [ADR-106](ADR.md#adr-106--per-tenant-attestation-viewer-deployment)
 
 - **Dependency signature verification and attestation (18 Dec, ADR-105).**
   Two new PaC tasks in all 6 Acme app repos (`.tekton/`):
