@@ -3,97 +3,73 @@
 
 *Duration:* 5 minutes
 
-== Two Paths, One Platform
+== What You Accomplished
 
-You have now used both approaches to automating CVE remediation with Red Hat Lightwell. Here is how they compare:
+In this lab, you took Lightwell remediations from publication to production with Red Hat OpenShift. You used two approaches — and saw why the second one matters at scale.
 
 [cols="2,3,3",options="header"]
 |===
-| | Quick Win | Full Automation
+| | Quick Win (Module 2) | Full Automation (Module 3)
 
-| *What drives it*
-| Renovate (manual)
-| Ansible Orchestrator + AI agents
+| *Trigger*
+| Renovate scans on a schedule
+| Nexus webhook fires on artifact publish
 
-| *How it finds affected apps*
-| Scans one repository's `pom.xml` against the Lightwell registry
-| Queries TPA for every SBOM containing the component
+| *Blast radius*
+| One app at a time
+| TPA identifies every affected app across the portfolio
 
-| *How it decides what to fix*
-| Bumps every dependency with an `.rhlw` version available
-| The agent bumps the coordinate TPA flagged, in the applications TPA named
+| *Code changes*
+| Version bump only
+| Version bump, plus AI-assisted application code changes when tests fail
 
-| *Who decides whether it may ship*
-| Always you
-| `.lightwell/policy.json` in each repository — a `LOW` risk class merges itself once the pipeline succeeds, any other waits for a person
+| *Merge policy*
+| Always manual
+| Risk-based: LOW auto-merges, HIGH waits for a human, test failures always route to a human
 
-| *What a reviewer sees*
-| A one-line version bump
-| CVE, CVSS, risk class and a validation table measured on that exact change
+| *Promotion gates*
+| Conforma checks on PROD promotion
+| Same Conforma checks, applied at every environment boundary
 
-| *ITSM integration*
-| None
-| Snow parent incident per event holding milestones, a child per affected application holding the detail and the deep links
+| *Tracking*
+| Git history
+| ITSM incidents (e.g. ServiceNow, Jira Service Management) from detection through deployment, EagleEye campaign dashboard
 
-| *Best for*
-| Getting started; small portfolios; teams without Ansible
-| Enterprises at scale; compliance-heavy environments; mixed-risk portfolios
-
-| *What you need*
-| Renovate + CI/CD
-| Ansible Orchestrator + TPA + AI model endpoint + Snow + CI/CD
+| *Scale*
+| Works well for a handful of apps
+| Designed for hundreds of applications across the portfolio
 |===
 
-Neither path is "better" — they solve different problems, and they coexist. `report-generator-app` is owned by Renovate and `wire-transfer-svc` by the Orchestrator, in the same portfolio, with no collision between them: each repository's policy file says which tool is responsible for it. Many organisations will start with the quick win approach and move applications across as their practice matures.
+Both approaches share the same build, sign, attest, and deploy pipeline. The difference is in how remediations are discovered, routed, and tracked. Many organizations will start with the quick win and move applications to the full automation path as their practice matures — the two coexist, controlled by each application's `.lightwell/policy.json`.
 
-=== The Half You Did Not Have to Think About
+== The Patch-to-Production Problem
 
-Look back at what the two paths actually have in common. Once a merge lands on `main` — whether Renovate proposed it, you merged it, or the Orchestrator merged it on policy — the rest is identical:
+Lightwell solves the sourcing problem: remediated, signed builds of open source components arrive automatically. But a remediated artifact in a repository is not a remediated application in production. The gap between "a patch exists" and "the patch is running in production with proof" is what this lab addressed.
 
-`build-push-to-main` compiles, generates a CycloneDX SBOM and uploads it to TPA, signs the image with Tekton Chains via Trusted Artifact Signer, pushes to the OCI registry, and promotes the new `imageTag` into the deployment repository. Argo CD notices the commit and rolls the application out.
+The Red Hat OpenShift closes that gap:
 
-That matters more than it looks. The signing, the SBOM and the deployment story do not change because you picked a different remediation strategy, which means adopting full automation later is not a re-platforming exercise. You are replacing *who decides what to change*, not how software gets built and shipped.
-
-== What Actually Made the Human Optional
-
-It is tempting to summarise the full automation path as "the AI decided". It did not, and the distinction is the most important thing in this lab.
-
-The AI agent wrote the change: it read the `pom.xml`, bumped the coordinate, pushed a branch and drafted the merge request. It was never asked whether the change should ship. That decision came from three places, none of them a model:
-
-* *TPA* answered which applications genuinely contain the component — from SBOM data, not from guessing or grepping.
-* *The pipeline* measured whether the change is safe: unit tests, integration tests, SBOM integrity, license comparison, dependency compatibility. Anything it did not measure stayed `Pending` rather than turning green.
-* *`.lightwell/policy.json`* — a four-line file in each application's own repository, written by humans, reviewed like any other code — said whether a person must sign off.
-
-That last one is policy-as-code, and it is why `wire-transfer-svc` stopped with every check green. No heuristic weighed the evidence and concluded it was probably fine. The policy said a PCI-scoped payment system needs a human, and the platform had no mechanism to argue.
-
-NOTE: It also fails closed. If that policy file is missing, unreadable or malformed, the application is treated as `needs_approval`. The default is to ask.
+* *TPA* answers "which of my apps are affected?" in seconds — from SBOM data, not manual investigation
+* *OpenShift Pipelines* builds, tests, signs, and promotes automatically — with dependency signature verification and SLSA provenance at every step
+* *Conforma* gates promotion between environments — no image reaches production without verified signatures, provenance, and an SBOM
+* *OpenShell* runs AI agents in a secure sandbox when the remediation requires application code changes — with default-deny egress, credential injection via providers, and full traceability via OpenTelemetry
+* *Argo CD + Argo Promoter* deploys through QA and production with gated promotion — humans approve production, the platform handles the rest
+* *ITSM integration* (Snow in this lab, but any ITSM platform works — ServiceNow, Jira Service Management, BMC Helix) tracks the incident from the moment a remediation is detected through to the moment the application is running in production
 
 == What We Did Not Cover
 
-This lab followed a single remediation through the pipeline end to end. Several production concerns are out of scope:
+This lab followed remediations through the pipeline end to end. Several production concerns are out of scope:
 
-* *Multi-stage deployment* — this lab promotes straight to one environment. Real pipelines have test, staging and production, each with its own gate and validation suite. Argo CD supports this natively via ApplicationSets and sync policies.
-
-* *Custom VEX generation* — Red Hat publishes VEX documents for its products. Generating VEX for your own applications tells scanners which component matches are genuinely exploitable, which is how you stop drowning reviewers in findings that do not apply.
-
-* *Richer policy* — the policy file here is deliberately minimal: an owner, an approval mode and a risk class. Real policy might key on blast radius, data classification, change freeze windows or who is on call, and can be evaluated by a formal engine such as OPA/Gatekeeper or Kyverno rather than read as a flat file.
-
-* *Fleet-scale remediation* — when a CVE affects dozens of applications across multiple clusters, Red Hat Advanced Cluster Management coordinates the rollout.
-
-* *Continuous compliance* — the SBOMs, signatures and attestations this pipeline already produces feed compliance frameworks (FedRAMP, SOC 2, PCI-DSS) as machine-readable evidence.
-
-* *Closing the loop on the ticket* — the parent incident resolves when the deployment is healthy; closing each child on its own application's deploy is not wired up in this lab.
+* *Richer policy* — the `.lightwell/policy.json` in this lab is deliberately simple. In production, policy might key on blast radius, data classification, change freeze windows, or compliance requirements, evaluated by a formal engine such as OPA/Gatekeeper or Kyverno.
+* *Custom VEX generation* — generating VEX for your own applications tells scanners which findings are genuinely exploitable, reducing false positives for reviewers.
+* *Fleet-scale deployment* — when a CVE affects applications across multiple clusters, Red Hat Advanced Cluster Management coordinates the rollout.
+* *Continuous compliance* — the SBOMs, signatures, and attestations this pipeline produces feed compliance frameworks (FedRAMP, SOC 2, PCI-DSS) as machine-readable evidence.
 
 == Key Takeaways
 
-* *Lightwell removes the sourcing problem.* Remediated, signed builds of open source components arrive on their own. Nobody hunts for a patched version, and nobody backports one by hand.
-
-* *SBOMs turn "are we affected?" from an investigation into a query.* TPA answers in seconds what used to be a week of grepping repositories and asking around — and it answers for applications nobody thought to check.
-
-* *Evidence arrives before the reviewer does.* By the time a human opens the merge request, the tests have run and the results are written into it. A reviewer who is reading measurements makes a different quality of decision than one reading a diff and a hope.
-
-* *Attention is spent where it changes the outcome.* An internal HR application merges itself. A payment service does not, and no number of green ticks changes that. Scale is what forces the distinction: one remediation a week is a Renovate problem, forty a week across sixty repositories is an orchestration problem, and the only way a human stays meaningfully in the loop at that volume is if the loop stops interrupting them about the easy ones.
-
-* *The audit trail is a by-product, not a project.* The incident was open before the change existed, collected every decision and measurement as they happened, and resolved when the fix was running. Nobody assembled it afterwards, which is the only version of compliance evidence that stays true.
+* *Lightwell removes the sourcing problem.* Remediated, signed builds of open source components arrive automatically. Nobody hunts for a patched version or backports one by hand.
+* *SBOMs make "are we affected?" a query, not an investigation.* TPA answers in seconds what used to take days of searching repositories.
+* *The platform enforces evidence before action.* Tests run, signatures are verified, provenance is checked — before anything moves to the next environment.
+* *Risk-based automation puts human attention where it matters.* Low-risk apps with passing tests flow through automatically. High-risk apps and test failures stop for a human. At scale, this is the only way to keep humans meaningfully in the loop.
+* *The audit trail is a by-product of the process.* The ITSM incident, the signed images, the SBOM, the agent traces — they are all produced as the remediation flows through the pipeline. Nobody assembles the evidence afterwards.
 
 Thank you for completing the lab.

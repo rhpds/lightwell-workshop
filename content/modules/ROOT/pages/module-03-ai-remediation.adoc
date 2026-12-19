@@ -1,27 +1,43 @@
 = Module 3: Full Automation — AI-Assisted Remediation
 :navtitle: Module 3: Full Automation
 
-*Duration:* 30 minutes
+*Duration:* 40 minutes
 
 include::partial$lab-access.adoc[]
 
-Module 2 ended with a deliberate limitation: Renovate found one dependency in one repository and asked you to merge it. That works until Lightwell publishes a rebuild that several applications depend on, and someone still has to know which repositories are affected.
+Module 2 showed the fastest way to consume a Lightwell remediation: Renovate bumps a version, you merge, the pipeline builds and signs. But you also saw the limits — one app at a time, no visibility across your portfolio, no centralized tracking. And there is a deeper challenge: when a vulnerability fix changes behavior — not the API, but what the code actually does — a simple version bump is not enough. The application may need real code changes to accommodate the fix, and that can slow down remediations significantly if done manually. This is where agentic remediation can help — not a magic solution, but a way to dramatically speed up the analysis and fix cycle in an effort to match the pace at which new vulnerabilities are discovered.
 
-This module walks through that event on your OpenShift cluster. Publishing a `.rhlw` artifact starts one Tekton run, `lightwell-intake`. That run opens a Snow incident, asks Trusted Profile Analyzer which applications contain the component, and reads each application's `.lightwell/policy.json`. For every application the platform owns, it opens a merge request that bumps the dependency version. `build-pull-request` tests that change. A low-risk request merges itself once that test passes; you merge a high-risk one. `build-push-to-main` builds the image, and the incident closes when Argo CD is healthy.
+Here, publishing a `.rhlw` artifact triggers an event-driven pipeline that automatically identifies every affected application, opens merge requests, runs validation, and promotes through QA and production — with AI-assisted remediation when a test fails, cryptographic provenance gates at every promotion boundary, and ITSM tracking from detection through deployment.
 
-You will remediate two applications:
+You will work through two activities:
 
-* `benefits-mgmt-app` — internal HR application, risk class `LOW`, approval `auto_approve`. GitLab merges its request once `build-pull-request` succeeds.
-* `wire-transfer-svc` — payment-critical and PCI-scoped, risk class `HIGH`, approval `needs_approval`. You merge a green `h2` bump, then run the org.json **adapt-plan** path when validation fails on purpose.
+* *Exercise 1* — remediate `benefits-mgmt-app` with a security remediation for `commons-text`. A single low-risk internal app — all tests pass, auto-promoted to QA.
+* *Exercise 2* — remediate the `wire-transfer` application family with an `org.json` rebuild that requires more than a version bump for `wire-transfer-svc` due to the nature of the remediation. Four apps, mixed outcomes, AI-assisted fix.
 
-`report-generator-app` stays on the Module 2 path. Its policy owner is `renovate`, so intake names it in a comment and does not create a merge request for it.
+== Introducing EagleEye
+
+Before you start, open the OpenShift Console and navigate to *EagleEye > CVE Remediation*. EagleEye is a custom OpenShift console plugin that Acme's platform team developed for this workshop to provide a unified view of CVE remediation campaigns. It is not part of OpenShift — it is the kind of extension any customer can build on the platform to make sense of the remediation flow across their portfolio.
+
+image::m3-eagleeye-dashboard.png["The EagleEye CVE Remediation dashboard showing pre-populated advisories",link=_images/m3-eagleeye-dashboard.png,window=_images]
+
+EagleEye provides a view on the software development lifecycle along with convenient links to various aspects of the OpenShift application platform, such as:
+
+* CVE advisories from TPA and their affected applications
+* Remediation campaign status across your portfolio
+* Merge request and pipeline status per application
+* Argo CD Promotion gate results (Conforma checks)
+* Snow incidents for audit and tracking
+* Agent traces in Tempo and links to OpenShell sessions for full traceability
+* Pre-configured Dev Spaces environments for handoffs between agent and human, for inspection or rework
+
+Everything EagleEye provides comes from the platform components you already know — TPA, GitLab, Tekton, Argo CD, Dev Spaces, Observability. The plugin reads; it does not drive. The pipeline automation happens through Tekton and Argo Promoter.
 
 == Foundations
 
 Three ideas run through this module:
 
-* *Evidence before decision* — the pipeline fills in the validation table before GitLab enables Merge. You read measured results.
-* *The policy classifies the change* — a `LOW` risk class lets GitLab merge a green request by itself; any other risk class waits for a person. Neither skips the validation.
+* *Evidence before action* — the pipeline fills in a validation table with measured results before anything moves forward. For low-risk apps this feeds the auto-merge decision; for high-risk apps it is what you review before clicking Merge.
+* *The policy classifies the change* — a `LOW` risk class lets the system auto-merge a green request; a `HIGH` risk class waits for a person. Neither skips validation. And any test failure, regardless of risk class, routes to a human.
 * *Verify the artifact, not the dashboard* — the SBOM contents are the fact. Vulnerability counts depend on what the scanner knows.
 
 [cols="1,2,2",options="header"]
@@ -30,421 +46,515 @@ Three ideas run through this module:
 
 | Trigger
 | A scheduled scan polls the artifact manager
-| The artifact manager fires a `component CREATED` webhook when the artifact is published
+| Nexus fires a `component CREATED` webhook when the `.rhlw` artifact lands
 
 | Who finds the affected apps
 | A scan of one repository's `pom.xml`
-| `lightwell-intake` asks TPA which SBOMs contain the component
+| `lightwell-intake` queries TPA: which SBOMs contain this component?
 
 | Who writes the fix
 | A regex manager bumps the version
-| The platform bumps `pom.xml`. OpenCode edits application code only when the regression scan shows a difference
+| The intake pipeline bumps `pom.xml`. When a test fails, an AI agent takes over to do full analysis and remediation, providing updated code in the MR
 
 | What the merge request says
 | A one-line version bump
-| The bumped coordinate, the application's risk class, and a validation table filled in by the pipeline
+| The bumped coordinate, the application's risk class, a validation table filled by the pipeline, and potentially human or agent-generated remediated application code
 
 | Who approves
 | Always you
-| Always you. The policy says how carefully to read the request
+| Depends on risk class and test outcome. LOW with passing tests auto-merges. HIGH risk or failing tests require a human
+
+| Promotion to QA
+| Argo Promoter auto-promotes after build
+| Same — Argo Promoter auto-promotes after build
+
+| Promotion to PROD
+| Requires merging a promotion MR
+| Same — Conforma gate verifies signature, provenance, and SBOM before the promotion MR opens
 
 | Audit trail
 | Git history only
-| A Snow incident, commented when the rollout is healthy or when it fails
-
-| Build, sign, deploy
-| Shared — Tekton, OCI registry, Argo CD, TPA
-| The same `build-push-to-main` pipeline, plus a wait until Argo CD is healthy
+| A Snow incident from detection through deployment, plus agent traces in Tempo and OpenShell
 |===
 
-== How the Pipeline Is Organized
+.How was it done?
+[%collapsible]
+====
+To keep the exercise readable, the implementation details are below. Expand to read how it was done.
 
-Three Tekton runs do the work. They are separate because they start from different events.
+The intake pipeline (`lightwell-intake`) is a Tekton PipelineRun triggered by a Nexus webhook. When a new `.rhlw` artifact is published, Nexus fires a `component CREATED` event. The webhook handler starts the intake process for the new remediation, which: (1) opens a Snow parent incident, (2) queries TPA for every SBOM containing the affected component, (3) reads each application's `.lightwell/policy.json` to determine remediation ownership, and (4) opens a merge request for each platform-owned application. Applications owned by `renovate` are recorded on the parent incident but no MR is created.
+====
 
-[cols="1,3",options="header"]
-|===
-| Run | Runs when
+== Exercise 1: Remediating a Low-Risk App (commons-text)
 
-| `lightwell-intake`
-| Nexus reports a component whose version contains `rhlw-`. One run per published coordinate. It does not clone an application repository.
-
-| `build-pull-request`
-| A merge request is opened or updated. The pipeline tests the bump and, only when test outcomes differ from the base branch, asks OpenCode to adapt application code.
-
-| `build-push-to-main`
-| You merge to `main`. It builds the image, uploads the SBOM, commits the image tag, and waits until `acme-apps-{guid}` is Synced and Healthy.
-|===
-
-.From a published artifact to a running pod
-[mermaid, width="100%"]
-----
-flowchart TD
-  NX["Nexus component CREATED"]
-  IN["lightwell-intake<br/>Snow parent, TPA, policy, merge request"]
-  MR["Merge request<br/>pom.xml version bump"]
-  PR["build-pull-request<br/>tests, adapt only on a difference"]
-  YOU(["You merge in GitLab"])
-  MAIN["build-push-to-main<br/>image, SBOM, promote"]
-  ARGO["Argo CD Synced and Healthy"]
-  SNOW["Snow child resolved<br/>parent resolved when every child is"]
-  NX --> IN --> MR --> PR --> YOU --> MAIN --> ARGO --> SNOW
-  style YOU fill:#f8d7da,stroke:#b02a37,stroke-width:2px
-----
-
-`report-generator-app` does not enter this flow. Intake records the skip on the parent incident and leaves that repository to the scanning schedule you configured in Module 2.
-
-== Two Applications, Two Policies
-
-Each application repository carries a `.lightwell/policy.json`. The `remediation_owner` value `ao` means this Tekton path. The `riskClass` value decides who merges: GitLab, once the pipeline succeeds, for `LOW`; a person otherwise. A failed `build-pull-request` keeps the request unmerged either way.
-
-[cols="2,1,1,3",options="header"]
-|===
-| Application | Remediation Owner | Approval Policy | `riskClass` and why
-
-| `wire-transfer-svc`
-| `ao`
-| `needs_approval`
-| `HIGH` — payment-critical, PCI-scoped system
-
-| `benefits-mgmt-app`
-| `ao`
-| `auto_approve`
-| `LOW` — internal HR application, no regulated data
-
-| `report-generator-app`
-| `renovate`
-| —
-| `LOW` — internal reporting tool, no regulated data
-|===
-
-TIP: Open `.lightwell/policy.json` in `acme-{guid}/wire-transfer-svc` in https://gitlab-gitlab.{openshift_cluster_ingress_domain}[GitLab^] before you start. It is a single JSON object, and it is the governance record for that repository.
+This exercise remediates `benefits-mgmt-app` — an internal HR application with risk class `LOW`. The remediation is a security rebuild of `commons-text`. All tests pass and the merge request auto-merges. This is the common case — most Lightwell remediations are compatible bumps that flow through the pipeline without human intervention until they hit the QA environment.
 
 === Check the Running Applications
 
 . Switch to the *OpenShift Console* tab on the right (or https://console-openshift-console.{openshift_cluster_ingress_domain}[open it in a new tab^]) and sign in with `{user}` / `{password}` if needed.
 . In the left-hand menu choose *Workloads* → *Topology*, then set *Project* to `{user}-app`.
 +
-You should see three application deployments, each with a complete ring. The two Tomcat applications are `benefits-mgmt-app-prod` and `wire-transfer-svc-prod`. The Spring Boot application is `report-generator-app-prod`.
+You should see your application deployments, each with a complete ring.
 +
-image::m3-ocp-topology.png["The OpenShift Topology view for the user-app project showing three application nodes",link=_images/m3-ocp-topology.png,window=_images]
+image::m3-ocp-topology.png["The OpenShift Topology view for the user-app project showing application nodes",link=_images/m3-ocp-topology.png,window=_images]
 
-. Click the ring for `benefits-mgmt-app-prod`. Under *Resources*, confirm the *Pod* is `Running`, the *Service* routes to it, and the *Route* is listed.
+=== Launch the Remediation Campaign
+
+In EagleEye, you will launch a remediation campaign for the `commons-text` CVE. This publishes the remediated artifact to your local Lightwell repository in Nexus and kicks off the intake pipeline.
+
+. In the OpenShift Console, navigate to *EagleEye* → *CVE Remediations*.
+. Find the `commons-text` remediation (CVE-2022-32889) in the list. Tick the checkbox on the left to select it.
+. Scroll down to *Impacted Applications*. Only `benefits-mgmt-app` should appear in the list — this is the only application in your portfolio whose SBOM contains the affected `commons-text` dependency.
+. Tick the *Patch* checkbox at the far right of `benefits-mgmt-app` to include it in the remediation campaign.
+. Click *Patch selected apps*. A confirmation dialog appears showing the application, component, package, and the version change.
 +
-image::m3-ocp-topology-pod.png["The Topology side panel for benefits-mgmt-app-prod showing its pod, service and route",link=_images/m3-ocp-topology-pod.png,window=_images]
+image::m3-eagleeye-patch-dialog.png["The Patch dialog showing benefits-mgmt-app with commons-text 1.9 to 1.10.0",link=_images/m3-eagleeye-patch-dialog.png,window=_images]
++
+Leave the *Step by step* toggle turned off and click *Start remediation*.
 
-[NOTE]
+After clicking, EagleEye switches to the *Campaigns* tab showing the campaign progress. You can see `benefits-mgmt-app` with its status, the library being updated (`commons-text 1.9 → 1.9.rhlw-00001`), and the QA and PROD environment status.
+
+If it is not already expanded, click the expand arrow (&#709;) next to `benefits-mgmt-app` to reveal the campaign detail. You will see the remediation pipeline stages and several links:
+
+image::m3-eagleeye-campaign-progress.png["The EagleEye Campaigns tab showing the commons-text remediation in progress for benefits-mgmt-app",link=_images/m3-eagleeye-campaign-progress.png,window=_images]
+
+This expanded view is where EagleEye brings the agentic SDLC together — each stage links directly to the relevant application platform system that processed it, so you can drill into any step without searching across consoles.
+
+The progress boxes across the top track the remediation through its stages: *Publish* → *Prepare* → *Change* → *Checks* → *Merge* → *Build* → *QA* → *PROD*. Each box is a link:
+
+* *Publish* — links to the PipelineRun that began the campaign
+* *Prepare* — links to the EagleEye flow that queries TPA to discover the blast radius, generates a backport brief, creates the Snow ticket, and initiates Renovate to build the initial MR
+* *Change* — links to the code commit from Renovate that bumps the dependency version
+* *Checks* — links to the OpenShift PipelineRun that ran unit, functional, and integration tests
+* *Merge* — links to the merge request in GitLab
+* *Build* — links to the OpenShift PipelineRun that builds and signs the application and generates a new SBOM
+* *QA* — links to the traceability chain showing the QA environment state — this remediation was auto-promoted to QA because all checks passed
+* *PROD* — links to the traceability chain showing the PROD environment state — waiting for a human to review and promote
+
+Below the progress boxes:
+
+* *Issue* (`#INC...`) — links to the Snow incident tracking this remediation from detection through deployment
+* *Remediation run* — links to the intake Tekton PipelineRun (shown as `-` once intake has completed)
+* *Merge request* (`checks success`) — links to the GitLab merge request with its pipeline status
+* *Opened by* — who created the MR (in this case, `renovate-bot`)
+* *Merged by* — who or what merged it (`auto-merge` for low-risk apps)
+* *Traceability chain* (eye icon) — opens the end-to-end traceability view in EagleEye
+
+At the campaign level:
+
+* *Backport brief* (`commons-text 1.9.rhlw-00001`) — links to the backport brief describing what Red Hat changed in the remediated library rebuild, based on OSV metadata. The backport brief is also used as one of the inputs to the AI remediation agent when the change requires additional code modifications — you will see this in action in Exercise 2
+
+NOTE: You may also see an existing campaign for `tomcat-embed-core` from Module 2 — that is the `report-generator-app` remediation you completed earlier. It should show as *patched everywhere*.
+
+NOTE: The same result can be accomplished from the terminal using the `publish-remediation.sh` script you used in Module 2. EagleEye provides a convenient UI, but the underlying mechanism is the same — a `.rhlw` artifact lands in Nexus, the webhook fires, and the intake pipeline starts.
+
+=== Review the Snow Incident
+
+. In the campaign detail, click the *Issue* link (`#INC...`) to open the Snow incident. The incident tracks this remediation from detection through deployment, and has the backport brief attached. As the campaign progresses, the Snow ticket is updated at each stage — intake, merge request creation, build, promotion — providing a continuous audit trail for compliance and traceability.
++
+image::m3-snow-incident-commons-text.png["The Snow incident for commons-text with backport brief attached",link=_images/m3-snow-incident-commons-text.png,window=_images]
+
+=== Watch the Campaign Progress
+
+In the OpenShift Console, navigate to *EagleEye* → *CVE Remediations*, then select the *Campaigns* tab and watch the progress. Because `benefits-mgmt-app` is a low-risk app and all checks pass, the system will auto-merge the MR and auto-promote the application to QA — no human intervention required for these steps.
+
+. Watch the progress boxes advance through each stage. You can click any of them to drill into the corresponding platform system as described above.
+. Wait until the campaign reaches its final state: the *QA* environment column on the right shows *patched*, the *PROD* environment column shows *waiting*, and the *Status* column shows *waiting for approval*.
++
+image::m3-eagleeye-qa-patched-prod-waiting.png["EagleEye campaign showing QA patched and PROD waiting for approval",link=_images/m3-eagleeye-qa-patched-prod-waiting.png,window=_images]
+
+At this point, the remediated application is built, signed, tested, and running in QA. Production is waiting for you.
+
+=== Review the Steps Taken
+
+Take a moment to review what the system did automatically. You do not need to click every link — just enough to build a solid understanding of the flow.
+
+. Click the *Change* link in the progress boxes to open the GitLab commit. This is the code diff — a `pom.xml` version bump only, no application code changed.
+. Click the *Build* link to open the `build-push-to-main` PipelineRun in the OpenShift Console. Note the provenance checks (dependency signature verification, attestation) and SBOM generation tasks — these are the same pipeline steps you saw in Module 2.
+
+=== Confirm QA Is Patched and PROD Is Not
+
+Before promoting to production, verify that QA is running the patched code while PROD is still on the old version.
+
+. Open https://console-openshift-console.{openshift_cluster_ingress_domain}/k8s/ns/{user}-app/route.openshift.io{tilde}v1{tilde}Route?name=benefits[this link^] in the OpenShift Console, which filters for only the `benefits-mgmt-app` routes for QA and PROD. You can also get here via *Networking* → *Routes* in the console navigation.
+
+. Open each route by clicking on its *Location* link and check the application footer:
++
+* *QA* should show the new remediated build version
+* *PROD* should still show `v1.0-build` — it has not been promoted yet
++
+image::m3-qa-vs-prod-footer.png["Side by side comparison of QA (patched) and PROD (not yet patched) application footers",link=_images/m3-qa-vs-prod-footer.png,window=_images]
+
+=== Promote to Production
+
+. In the OpenShift Console, navigate back to *EagleEye* → *CVE Remediations*, then select the *Campaigns* tab. Expand the `benefits-mgmt-app` row if needed. The *Status* column shows *waiting for approval*. Click on it to open the promotion merge request in GitLab.
+. Review the promotion MR — this is the Conforma-gated merge request in `acme-deployment` that promotes the patched image to production. The pipeline attached to the MR has verified the image signature, SLSA provenance, and SBOM presence.
+. Click *Merge* to promote `benefits-mgmt-app` to production.
+
+.How was it done?
+[%collapsible]
 ====
-Leave this view as it is. The pod you are looking at is still running the current dependency. After you merge and Argo CD syncs, the deployment name is unchanged and the pod name is new.
+To keep the exercise readable, the promotion details are below. Expand to read how it was done.
+
+The `build-push-to-main` pipeline commits the new image tag to `acme-deployment`'s `main` branch. A push webhook triggers the Argo Promoter hydration pipeline — "hydration" is the process of taking the deployment chart's template and rendering it into concrete, environment-specific manifests. In this workshop we have two environments (QA and PROD), but in a real deployment you could have as many as needed (dev, staging, pre-prod, etc.). The hydration pipeline renders per-app/per-environment branches: `environment/<app>/qa-next` and `environment/<app>/prod-next`. Argo Promoter watches these branches. QA has `autoMerge: true` in the PromotionStrategy, so the promoter merges `qa-next` into `qa` automatically and Argo CD deploys. Once QA reports healthy, the promoter proposes `prod-next` into `prod` as a merge request. PROD has `autoMerge: false` — a person must merge it. The Conforma check runs as a `proposedCommitStatus` on the PROD proposal: it uses `ec validate image` to verify the image's signature and SLSA provenance against the configured policy. Only when Conforma passes does the promotion MR become mergeable.
 ====
 
-== Logging In to OpenShift
+After merging, after a few moments the *PROD* column changes from *waiting* to *patched*, and the campaign status should show *patched everywhere*.
 
-The commands in this module use `oc`.
+image::m3-eagleeye-patched-everywhere.png["EagleEye campaign showing benefits-mgmt-app patched everywhere",link=_images/m3-eagleeye-patched-everywhere.png,window=_images]
 
-. If you already logged in during Module 2 and `oc whoami` shows your user, skip this section. Otherwise run:
-+
-[source,bash,role=execute,subs=attributes+]
-----
-oc login -u {user} -p {password} https://kubernetes.default.svc:443 --insecure-skip-tls-verify
-----
+=== Confirm the Incident Is Resolved
 
-. Confirm you see `Login successful`.
+. Click the *Issue* link in the campaign detail to return to the Snow incident. The incident should now be resolved — it closes when the application is running in production, not when the merge request is merged.
 
-NOTE: Without a login, `oc` falls back to the Showroom pod's service account, which cannot read your artifact manager. Come back to this section if a later command stops with `ERROR: not logged in to OpenShift`.
+== Exercise 1 Recap
 
-== Publish a Low-Risk Rebuild
+In Exercise 1, a single security remediation for `commons-text` went from publication to production with minimal human involvement. The platform automatically identified the affected application via TPA, created a merge request, ran tests, auto-merged because the risk class was LOW and all checks passed, built and signed the image with full provenance, promoted to QA, and waited for you to approve the final promotion to production. The Snow incident tracked every step, and the EagleEye campaign view gave you a single pane of glass across the entire flow.
 
-Publish a remediated build of a dependency that `benefits-mgmt-app` declares in its `pom.xml`.
+That was one app and one remediation where nothing went wrong. But what happens when a remediation affects multiple applications — some low-risk, some high-risk — and one of them fails its tests because the security fix changed behavior the application depended on?
 
-. Run:
-+
-[source,bash,role=execute,subs=attributes+]
-----
-curl -sSL https://showroom-{user}-showroom.{openshift_cluster_ingress_domain}/modules/_attachments/publish-remediation.sh \
-  | bash -s -- \
-  org.apache.commons:commons-text:1.9 \
-  rhlw-00001 \
-  "Apache Commons Text"
-----
+== Exercise 2: Multi-App Blast Radius (org.json)
 
-. The script should end with `=== Remediation published ===` and the coordinate `org.apache.commons:commons-text:1.9.rhlw-00001`.
+This exercise demonstrates exactly that scenario. In this workshop we have six applications to keep things manageable for a multi-person lab, but imagine this across hundreds of applications — the same platform automation applies at any scale. Along the way, you will also explore additional security features of the platform — OpenShell for secure agent sandboxing — and observability and traceability using OpenShift's observability stack (Tempo and OpenTelemetry).
 
-Publishing the coordinate once is what fires the webhook. Publishing the same group, artifact, and version again does not. If you need to run this module twice, increment the suffix (`rhlw-00002`).
+You will launch an `org.json` remediation campaign that impacts all four `wire-transfer` applications:
 
-== Watch the Intake Run
-
-. In the OpenShift Console, open *Pipelines* → *PipelineRuns* and select the project `build-{guid}`.
-. Open the new `lightwell-intake` run. It has one task, `intake`.
-. When it succeeds, the log names the parent incident and the merge request job for each platform-owned application TPA returned. A `renovate` owner is listed as skipped.
-
-That run does not clone a repository, call OpenCode, or merge anything.
-
-== Review the Incident
-
-Snow is the ITSM stand-in for this lab.
-
-. Open https://snow-mock-snow-{guid}.{openshift_cluster_ingress_domain}[Snow^].
-. Find the incident whose short description is `[Lightwell] org.apache.commons:commons-text:1.9.rhlw-00001`. That is the parent. It was opened before the TPA query, so a failed query still leaves a ticket.
-. Read the comment. It names the platform applications and any application intake skipped.
-. Open the child whose configuration item is `benefits-mgmt-app`. It stays open until the rollout is healthy.
-
-== Review the Merge Request
-
-The intake opens a merge request. The title starts with `[Lightwell]` and names the dependency.
-
-. In GitLab, open `acme-{guid}/benefits-mgmt-app` → *Merge requests*.
-. Open the request. The description records the old and new versions and the risk class from `.lightwell/policy.json`, and says that GitLab merges the request once the pipeline succeeds (risk class `LOW`).
-. Open *Changes*. The diff is the `pom.xml` version bump. The platform does not edit application source.
-
-== Watch the Validation Checks
-
-`build-pull-request` runs on the merge request.
-
-. At the bottom of the merge request, GitLab shows *Merge blocked* while the pipeline is running. That is the gate. The button stays disabled until the pipeline succeeds.
-+
-image::m3-mr-merge-blocked.png["The merge request widget showing a running pipeline and Merge blocked: Pipeline must succeed",link=_images/m3-mr-merge-blocked.png,window=_images]
-
-. Open the pipeline link. The stage is *external*: `Pipelines as Code CI / build-pull-request`. There is no `.gitlab-ci.yml` and no GitLab runner.
-+
-image::m3-gitlab-pipeline-running.png["The GitLab pipeline page showing a single external stage running Pipelines as Code CI / build-pull-request",link=_images/m3-gitlab-pipeline-running.png,window=_images]
-
-. In the OpenShift Console, project `build-{guid}`, open that PipelineRun. A clean comparison shows:
-+
-.. `fetch-source` — clones the merge request branch
-.. `run-tests` — `mvn verify` and the CycloneDX SBOM against the bumped dependency
-.. `baseline-tests` — the same tests against the base branch's `pom.xml`, and a count of outcomes that differ
-.. `adapt` — present in the pipeline, and skipped when that count is zero
-.. `report-validation` — writes the table and fails the run unless every measured row passed
-
-`adapt` runs only when at least one test outcome differs. It calls the OpenCode server in `sdlc-{guid}`, waits until the session is idle, and pushes a commit with the pipeline token. That commit may contain only `src/main/`, `src/test/`, and `REMEDIATION.md`. A `pom.xml` change is refused and the task fails. This commons-text rebuild is a compatible bump, so expect `adapt` to be skipped.
-
-. Refresh the merge request. The validation table should be filled in.
-+
-[cols="2,3",options="header"]
+[cols="2,1,2",options="header"]
 |===
-| Check | What it measures
+| Application | Risk Class| What happens
 
-| Acme Inc. Risk Class
-| `riskClass` from the policy file. A classification, not a measured check
+| `wire-transfer-audit`
+| *Low*
+| Tests pass, auto-merges to QA
 
-| Binary signature verification
-| The published JAR matches the checksum the artifact manager recorded
+| `wire-transfer-notify`
+| *Low*
+| Tests pass, auto-merges to QA
 
-| SBOM integrity
-| The generated CycloneDX SBOM lists the bumped coordinate
+| `wire-transfer-compliance`
+| *High*
+| Tests pass, but requires manual MR merge
 
-| Unit tests
-| Surefire results from `mvn verify`
-
-| Integration tests
-| Failsafe results from the same run
-
-| Dependency compatibility
-| `pom.xml` declares the version the build resolved
-
-| Regression scan
-| Per-test comparison against the base branch's dependency
-
-| License compliance
-| The remediated POM's license compared with the base POM
+| `wire-transfer-svc`
+| *High*
+| Tests *fail* — adapt-plan triggered, AI agent fixes the code
 |===
 
-image::m3-mr-validation-filled.png["The validation table after build-pull-request, with every check Passed",link=_images/m3-mr-validation-filled.png,window=_images]
+=== Launch the Remediation Campaign
 
-A row that is pending, warning, or failed keeps the pipeline red. GitLab will not enable Merge.
+The `org.json` library had an infinite recursion bug (CVE-2022-45688) that allowed a crafted JSON payload to trigger a `StackOverflowError`, crashing the application — a denial-of-service vulnerability. Lightwell's remediation introduces a recursion depth limit of 512 to close this attack vector.
 
-== The Low-Risk Request Merges Itself
+Three of the four `wire-transfer` apps are unaffected by this change. But `wire-transfer-svc` processes deeply nested SWIFT payment messages from a legacy partner integration, and its test suite validates parsing up to a depth of 600. That test will fail — the application is also vulnerable to CVE-2022-45688, but fixing it requires more than just bumping the `pom.xml` because the application legitimately needs to handle documents beyond the new 512 limit.
 
-Renovate opened this request with auto-merge set, because the policy's risk class is `LOW`. GitLab merges it as soon as `build-pull-request` succeeds. You do not click *Merge*.
-
-. Refresh the merge request once the table is green. It shows *Merged*, by `renovate-bot`.
-
-If it stays open, the pipeline has not succeeded or a measured row is not passed. Read the table. It names the check that is holding the merge. A red pipeline is never merged automatically.
-
-== Build and Deploy
-
-Merging to `main` starts `build-push-to-main`.
-
-. In *PipelineRuns* for `build-{guid}`, open the new run for `benefits-mgmt-app`. Confirm these tasks:
+. In the OpenShift Console, navigate to *EagleEye* → *CVE Remediations*.
+. Find and click the `org.json` / CVE-2022-45688 advisory.
+. Scroll down to *Impacted Applications*. EagleEye discovered these through TPA — by matching the CVE against the SBOMs of every application in your portfolio. All four `wire-transfer` services should be listed.
 +
-.. `maven-build` — compiles against the remediated dependency
-.. `build-image` — pushes the image. Tekton Chains signs it after the run; the signature is the shield on the PipelineRun, not a task in the graph
-.. `generate-upload-sbom` — uploads the CycloneDX SBOM to TPA
-.. `promote-to-deployment-repo` — commits the image tag in `acme-deployment`
-.. `wait-for-argo` — waits until `acme-apps-{guid}` is Synced and Healthy on that commit
+image::m3-eagleeye-org-json-affected-apps.png["EagleEye showing 4 affected wire-transfer apps for CVE-2022-45688",link=_images/m3-eagleeye-org-json-affected-apps.png,window=_images]
+. Tick the *Patch* checkbox next to all four affected applications.
+. Click *Patch selected apps*, then in the confirmation dialog leave *Step by step* off and click *Start remediation*.
+
+NOTE: As in Exercise 1, this could also be done from the terminal with `publish-remediation.sh`. EagleEye provides the campaign view, but the pipeline automation is the same.
+
+=== Watch the Campaign Progress
+
+In the *Campaigns* tab, watch the org.json campaign progress. This time, four applications are being remediated simultaneously — each following its own path based on its risk class and test outcomes.
+
+While you wait, click the *Backport brief* link in the campaign header to read the backport brief for this remediation. Unlike the `commons-text` brief, this one is more interesting — it explains the nature of the Lightwell backport: the infinite recursion fix, the new depth limit, which methods were changed, and what calling applications should check. This is the same brief that the AI remediation agent will use later when it needs to fix `wire-transfer-svc`.
+
+image::m3-backport-brief-org-json.png["The backport brief for org.json showing the recursion depth limit change",link=_images/m3-backport-brief-org-json.png,window=_images]
+
+=== Observe the Mixed Outcomes
+
+It takes about 6–7 minutes for all four applications to arrive at their expected state. When they do, the campaign view shows the blast radius at a glance:
+
+image::m3-eagleeye-org-json-mixed-state.png["EagleEye campaign showing all four wire-transfer apps with mixed outcomes",link=_images/m3-eagleeye-org-json-mixed-state.png,window=_images]
+
+Here is what you are looking at:
+
+* `wire-transfer-audit` — *LOW* risk, tests passed, auto-merged, QA is *patched*, PROD is *waiting* for approval. This app sailed through.
+* `wire-transfer-notify` — same as `wire-transfer-audit`. LOW risk, all green, auto-promoted to QA, waiting for PROD approval.
+* `wire-transfer-compliance` — tests passed but *HIGH* risk, so the status is *Waiting for merge*. QA and PROD are both still *vulnerable* because the system is waiting for a human to review and merge the MR before anything moves forward.
+* `wire-transfer-svc` — tests *failed*, status is *Waiting for approval*. QA and PROD are both *vulnerable*. This is the app that needs the AI agent — you will handle it shortly.
+
+=== Merge the High-Risk Passing App Manually
+
+`wire-transfer-compliance` passed its tests but has risk class `HIGH`. The system will not auto-merge it — a human must review.
+
+. In the EagleEye campaign view, click the *Waiting for merge* status bubble next to `wire-transfer-compliance`. This takes you directly to the merge request in GitLab.
+. Review the validation table — all checks should be green, but the risk class reads `HIGH` and the recommended action asks for review before merge.
 +
-image::m3-pipeline-run.png["The PipelineRun for build-push-to-main through promote-to-deployment-repo",link=_images/m3-pipeline-run.png,window=_images]
-
-The pipeline does not deploy the pod itself. The promote task commits a file. Argo CD reconciles the cluster. `wait-for-argo` is what tells the incident the rollout finished. A failed wait leaves the child incident open and comments on it.
-
-. Open Argo CD at https://openshift-gitops-server-openshift-gitops.{openshift_cluster_ingress_domain}[the GitOps console^] and choose *Log in via OpenShift*. Allow the `user:info` permission the first time.
+TIP: Notice that the merge request is tagged with `lightwell/clean` — meaning the remediation passed all checks without requiring code changes. Merge requests that require AI-assisted adaptation are tagged `lightwell/adapt` instead. In a high-scale environment with hundreds of applications, these tags are useful for routing work to engineers by priority — for example, 190 out of 200 apps might be `lightwell/clean` and can be batch-reviewed, while the 10 `lightwell/adapt` MRs get individual attention.
 +
-image::m3-argocd-authorize.png["The OpenShift Authorize Access screen for the Argo CD login",link=_images/m3-argocd-authorize.png,window=_images]
-
-. Open `acme-apps-{guid}`. *Sync Status* should be `Synced` and *Health* should be `Healthy`. The commit message names `benefits-mgmt-app`.
-+
-image::argocd-acme-apps-synced.png["The Argo CD application for acme-apps, Synced, with the promote commit",link=_images/argocd-acme-apps-synced.png,window=_images]
-
-If the application has not synced yet, click *Sync*. The poll in the pipeline waits for the same status.
-
-. Return to *Topology* in `{user}-app`. The deployment is still `benefits-mgmt-app-prod`. The pod name is new. Open the *Route* and confirm the application responds.
-+
-image::argocd-acme-apps-synced-app.png["The application page, with the running build identified in the footer",link=_images/argocd-acme-apps-synced-app.png,window=_images]
-
-This publication affected one application, so resolving that child also resolves the parent. You will see a second parent when you publish the next coordinate.
-
-== Publish the High-Risk Rebuild
-
-Publish a dependency that `wire-transfer-svc` declares.
-
-. Run:
-+
-[source,bash,role=execute,subs=attributes+]
-----
-curl -sSL https://showroom-{user}-showroom.{openshift_cluster_ingress_domain}/modules/_attachments/publish-remediation.sh \
-  | bash -s -- \
-  com.h2database:h2:1.4.200 \
-  rhlw-00001 \
-  "H2 Database Engine"
-----
-
-. Confirm the coordinate `com.h2database:h2:1.4.200.rhlw-00001`.
-
-Intake runs again. The new parent incident is `[Lightwell] com.h2database:h2:1.4.200.rhlw-00001`, with a child for `wire-transfer-svc`. The merge request is in `acme-{guid}/wire-transfer-svc`.
-
-== Review and Merge the High-Risk Request
-
-Wait until `build-pull-request` is green. The validation table uses the same checks as the low-risk request. The risk class row reads `HIGH`, and the recommended action asks for a review before merge.
-
-. Read the Summary, the validation table, and the recommended action.
-+
-image::m3-hr-mr-summary.png["The high-risk merge request summary",link=_images/m3-hr-mr-summary.png,window=_images]
-image::m3-hr-mr-validation.png["The validation table for wire-transfer-svc",link=_images/m3-hr-mr-validation.png,window=_images]
-image::m3-hr-recommended-action.png["The recommended action stating that HIGH risk requires review",link=_images/m3-hr-recommended-action.png,window=_images]
-
-. The recommended action reads:
-+
-[quote]
-____
-🔍 *Requires human review before merge.* A security or DevSecOps engineer should review the patch diff. Risk class *HIGH* requires review regardless of automated results.
-____
+NOTE: Notice the *Dev Spaces* link in the merge request. At any point during a remediation, you can click this link to open a pre-configured cloud IDE with the merge request branch already checked out and an AI coding assistant ready to help. This is useful if you want to inspect the code changes more closely or make additional rework before merging. If things go sideways during the AI agent execution later on, this same link can be used to pass off to a human to fix things.
 
 . Click *Merge*.
 
-The policy difference is the sentence you just read, not a second button. Both requests waited for you.
+image::m3-hr-mr-validation.png["The validation table for wire-transfer-compliance showing all checks passed but HIGH risk",link=_images/m3-hr-mr-validation.png,window=_images]
 
-. Watch `build-push-to-main` for `wire-transfer-svc` in project `build-{guid}`. The promote commit in Argo CD names `wire-transfer-svc`.
-. In *Topology*, confirm the new `wire-transfer-svc-prod` pod is running and the route responds.
+After merging, `wire-transfer-compliance` will be built, signed, and auto-promoted to QA — just like the low-risk apps, but with the extra human review step before the code merge.
+
+At this point, three of the four apps (`wire-transfer-audit`, `wire-transfer-notify`, and `wire-transfer-compliance`) are in QA or approaching it. If you want to see them promoted from QA to PROD, go ahead and approve their promotion merge requests in `acme-{guid}/acme-deployment` once they are ready. We will focus on `wire-transfer-svc` next — the app that needs the AI agent.
+
+=== Remediate the Failing App with Agentic AI Assistance
+
+`wire-transfer-svc` is the app that needs more than a version bump. The `org.json` rebuild caps recursion at 512, but `wire-transfer-svc` processes deeply nested SWIFT payment messages from a legacy partner integration and has a test validating parsing up to depth 600. The security fix closed a real vulnerability, but the application legitimately needs to handle documents beyond the new limit.
+
+This is where the full automation path proves its value. The CI system caught the behavioral change before it reached production, and now an AI agent will analyze the failure and propose a fix.
+
+==== Investigate the Failure
+
+. In the EagleEye campaign view, expand the `wire-transfer-svc` row. You can see the automation failed at the *Checks* stage.
 +
-image::m3-hr-merge-app.png["The wire-transfer application running after the merge",link=_images/m3-hr-merge-app.png,window=_images]
+image::m3-eagleeye-wts-failed.png["EagleEye campaign detail for wire-transfer-svc showing failed checks",link=_images/m3-eagleeye-wts-failed.png,window=_images]
 
-== When Validation Fails (adapt-plan)
-
-The high-risk `h2` bump stayed green because the tests still passed. This step publishes a *real* Lightwell hard-stop for `org.json` so `wire-transfer-svc` fails validation on purpose. remIQ then opens a plan issue; you approve on that issue (or fix in Dev Spaces) and the fix lands on the **same** merge request.
-
-Confirm you are still logged in as `{user}` (Module 2). If `oc whoami` is not `{user}`, run:
-
-[source,bash,role=execute,subs=attributes+]
-----
-oc login -u {user} -p {password} https://kubernetes.default.svc:443 --insecure-skip-tls-verify
-----
-
-. Publish the adapt-plan junction. The script expands `adapt-plan` to `org.json:json:20220320` / `0.0.rhlw-00003` / `CVE-2022-45688` and downloads the hard-stop jar from this Showroom (it will **not** restamp upstream):
+. Click the failed *Checks* link. This opens the PipelineRun in the OpenShift Console. In the pipeline graph, select the `run-tests` task to see the test failure — `wire-transfer-svc` expected a recursion depth of 600, but the remediated `org.json` now caps at 512 (the pipeline step technically passes, but this is so that the report-validation step later can report the failure back to the merge request).
 +
-[source,bash,role=execute,subs=attributes+]
-----
-curl -sSL https://showroom-{user}-showroom.{openshift_cluster_ingress_domain}/modules/_attachments/publish-remediation.sh \
-  | bash -s -- adapt-plan
-----
+image::m3-pipeline-run-tests-failed.png["The PipelineRun showing the run-tests failure with the recursion depth error",link=_images/m3-pipeline-run-tests-failed.png,window=_images]
 
-. The terminal should end with `=== Remediation published ===` and the coordinate `org.json:json:20220320.0.0.rhlw-00003`.
+The `report-validation` task reported this failure back to the merge request in GitLab.
 
-. In OpenShift → *Pipelines* → project `build-{guid}`, wait for `lightwell-intake` to succeed, then for an MR to be opened in `acme-{guid}/wire-transfer-svc` (pom bump only).
-
-. Open that merge request. `build-pull-request` should **Fail** — look for `SwiftMessageParserIT` / nesting depth in the validation table. Do **not** merge.
-
-. In the remIQ comment on the MR, open the plan issue (`fix(lightwell): adapt for failing checks`). Review Verdict, OpenVEX, threat model, and Tasks.
-
-. Choose one path:
+. Back in EagleEye, click the *Merge request* link to open the MR in GitLab. The validation table shows the failing check, and the *Merge* button is disabled.
 +
-* **Option A (demo path):** on the **issue** (not the MR), comment `/approve-plan`. Wait for adapt commits on the same MR and a new pipeline.
-* **Option B:** open the Dev Spaces link from the MR comment, checkout the MR branch, fix `src/main` / `src/test` only (do **not** edit `pom.xml`), and push.
+image::m3-adapt-plan-validation-failed.png["The merge request for wire-transfer-svc with a failing regression check in the validation table",link=_images/m3-adapt-plan-validation-failed.png,window=_images]
 
-. When `build-pull-request` is green, merge that **one** MR. Watch `build-push-to-main` and Argo CD as in the high-risk section above.
+==== Review the remIQ Analysis and Plan
 
-NOTE: Publishing the same coordinate again does not re-fire Nexus. If you need a second run on this seat, ask an operator to reset the demo repos (or start from a fresh tenant).
+As a result of the test failure, a deep analysis was performed automatically using _remIQ_ and https://github.com/rgctl/rgctl[_rgctl_^] — a static analysis based on knowledge graphs that costs no LLM tokens. The analysis examined the application's code paths against the backport brief, identified the affected methods, and produced a remediation plan. This plan was dropped into the merge request as a comment.
 
-== Verify the Fix in TPA
-
-. Open https://tpa-{guid}.{openshift_cluster_ingress_domain}[Trusted Profile Analyzer^] and sign in with `{user}` / `{password}` if asked.
-. The newest ingested SBOM should be the build you just watched.
+. In the merge request, find the remIQ comment. It explains that the validation failed and presents you with two options:
 +
-image::m3-tpa-dashboard.png["The Trusted Profile Analyzer dashboard showing the most recently ingested SBOM",link=_images/m3-tpa-dashboard.png,window=_images]
-
-. Under *SBOMs* → *All SBOMs*, find `benefits-mgmt-app` and `wire-transfer-svc`. Each application you remediated appears as the original build and as the build from the merge.
+* *Use an AI agent* — review and approve the remediation plan, and let an agent execute the fix in a secure OpenShell sandbox. This is what we will do.
+* *Fix it yourself* — alternatively, open the Dev Spaces link to manually inspect and rework the code in a pre-configured cloud IDE
 +
-image::m3-tpa-sboms-nav.png["The TPA navigation with All SBOMs highlighted",link=_images/m3-tpa-sboms-nav.png,window=_images]
+The comment also links to the *Plan issue* where the full analysis and proposed fix are described.
 
-. Compare the vulnerability counts. The numbers below are from a reference tenant. Yours can differ. The shape is what matters:
+. Click the *Plan issue* link in the remIQ comment (or back in EagleEye, click the *Plan* link in the `wire-transfer-svc` progress boxes).
+. Review the plan issue in GitLab. This is a detailed analysis produced entirely by static analysis — no LLM tokens were spent. Take a moment to read through it. Here is what you are looking at:
 +
-[cols="2,2,1,2",options="header"]
-|===
-| Application | Build | Dependencies | Vulnerabilities
-
-.2+| `benefits-mgmt-app` (commons-text)
-| `v1.0-build`
-| 245
-| *14* — 4 critical
-
-| `chore(deps)…`
-| 244
-| *12* — 3 critical
-
-.2+| `wire-transfer-svc` (h2)
-| `v1.0-build`
-| 238
-| *90* — 18 critical
-
-| `chore(deps)…`
-| 238
-| *90* — 17 critical
-|===
-
-. Open the remediated SBOM and search for the coordinate you published. The vulnerable version is absent and the `.rhlw` build is present.
+* *Verdict* — the exploitability assessment for the vulnerable dependency on the `main` branch, the exact failing test (`SwiftMessageParserIT.pathologicalNestingStillParses`), and which checks failed
+* *What the MR already fixed* — confirms that Renovate's `pom.xml` bump already addressed the dependency version; the remaining work is adapting the application's own code
+* *Affected call sites* — the exact files and line numbers in `wire-transfer-svc` that call into the vulnerable `org.json` methods (e.g., `JSONML.toJSONArray`)
+* *Taint / reachability paths* — a visual graph showing how first-party code reaches the vulnerable sink, and how many call hops each path takes
+* *Attack boundaries* — labels each caller by how it faces the outside world (TEST, INTERNAL, HTTP entrypoint) so you can tell whether the sink is reachable from a real attack surface or only from tests
+* *OpenSpec patch plan* — the class-level changes the agent will make: guard the call to `JSONML.toJSONArray` with depth/size limits, propagate typed failures instead of unchecked parse errors, and flip the stress tests to expect the new behavior
+* *OpenVEX* — a machine-readable exploitability attestation that can be consumed by downstream security tooling
 +
-image::m3-tpa-vuln-before-after.png["The SBOM list with the original and remediated builds",link=_images/m3-tpa-vuln-before-after.png,window=_images]
+image::m3-remiq-plan-issue.png["The remIQ plan issue showing static analysis findings and proposed fix tasks",link=_images/m3-remiq-plan-issue.png,window=_images]
++
+At the bottom of the issue, you will see the human gate: `/approve-plan` to let the agent execute the fix, or `/tweak-plan <instructions>` to revise the plan first. Approval happens on the *issue*, not on the merge request.
+
+.How was it done?
+[%collapsible]
+====
+To keep the exercise readable, the remIQ details are below. Expand to read how it was done.
+
+remIQ uses knowledge graphs (RGCTL) to analyze code paths without consuming LLM tokens. When `<app>-pr-check` detects a test regression, remIQ reads the backport brief — a description of what changed in the Lightwell rebuild, supplied via OSV data — and traces the affected methods through the application's dependency graph. It produces an OpenSpec patch plan: a structured description of what needs to change and why, written for an AI agent to execute. This plan gives the agent rich context, reducing token spend and improving accuracy compared to having an LLM analyze the code from scratch.
+====
+
+==== Approve the Plan
+
+. On the **issue** (not the MR), comment on the issue with `/approve-plan`. This is the human gate that authorizes the agent to execute the fix plan, and triggers the AI agent to execute the fix plan in an OpenShell sandbox.
+. Navigate back to the EagleEye campaign view and watch the `wire-transfer-svc` row. The status should change from *Waiting for approval* to *Fix in progress*. 
++
+image::m3-eagleeye-plan-executing.png["The remIQ plan issue showing static analysis findings and proposed fix tasks",link=_images/m3-eagleeye-plan-executing.png,window=_images]
+
+==== Watch the Agent in OpenShell
+
+The agent runs in OpenShell — a secure, sandboxed execution environment on OpenShift with:
+
+* *Default-deny network egress* — the agent cannot make unauthorized external calls
+* *Credential injection via providers* — secrets are injected securely by OpenShell, not copied into the sandbox
+* *OpenTelemetry integration* — every action the agent takes is traced
+
+The agent reads the remIQ plan, analyzes the failing test, and begins working on a fix. It may only modify `src/main/` and `src/test/` — a `pom.xml` change is refused and the task fails.
+
+You can follow the agent's work in two ways from EagleEye:
+
+* Click the *Live* link in the `wire-transfer-svc` progress boxes to watch the agent's log in real time as it works through the fix
++
+image::m3-openshell-session.png["The OpenShell live session log showing the agent working on the fix",link=_images/m3-openshell-session.png,window=_images]
+* Click the *Traces* link to see the OpenTelemetry traces in the OpenShift Tracing console (Tempo), showing each LLM call, tool use, and timing
+
+==== Approve the Blocked Network Request
+
+As the agent works, it will attempt to reach `npmjs.org` to look up a package. This attempt was purposefully configured for this workshop to demonstrate the effect, but any unapproved attempt to escape the sandbox is caught the same way. OpenShell's default-deny egress policy blocks the call.
+
+. In EagleEye, the `wire-transfer-svc` status changes to *Waiting Approval*. Click on it to open the OpenShell session where the blocked request is shown.
++
+image::m3-eagleeye-waiting-approval.png["EagleEye showing Waiting Approval for wire-transfer-svc",link=_images/m3-eagleeye-waiting-approval.png,window=_images]
+. In the OpenShell session view, you will see the blocked request to `npmjs.org`.
++
+image::m3-openshell-blocked-request.png["OpenShell showing a blocked network request to npmjs.org",link=_images/m3-openshell-blocked-request.png,window=_images]
+. Review the request and click *Approve* to approve the rule to allow the agent to continue.
++
+image::m3-openshell-approve-rule.png["Approving the network rule in OpenShell",link=_images/m3-openshell-approve-rule.png,window=_images]
+
+This is the security model in action: the agent runs with the minimum necessary access, and a human decides whether to grant additional permissions. Once approved, the agent continues its work and pushes the fix to the same merge request.
+
+==== View the Agent Trace
+
+From EagleEye, click the *Traces* link to open the agent trace in Tempo (Observe → Traces in the OpenShift Console). You can expand individual traces to see the detail. The most interesting trace is the one with thousands of spans representing the agent at work — LLM calls, tool invocations, file reads and writes, and test executions. The raw trace view in the console can be dense due to the volume of spans (OpenCode uses SQLite for internal record keeping, which adds SQL spans), but these traces are valuable for downstream dashboards and audit tooling.
+
+image::m3-tempo-trace.png["Tempo trace showing the agent's spans including LLM calls and tool use",link=_images/m3-tempo-trace.png,window=_images]
+
+.How was it done?
+[%collapsible]
+====
+To keep the exercise readable, the OpenShell details are below. Expand to read how it was done.
+
+When you comment `/approve-plan` on the issue, the adapt-plan Tekton pipeline starts. It creates an OpenShell sandbox (an `AgentSandbox` custom resource) with the remIQ plan as context. The agent (OpenCode) runs inside the sandbox with a default-deny network policy — only explicitly allowed endpoints are reachable. Credentials for GitLab, TPA, and the LLM are injected via OpenShell provider profiles, not environment variables or mounted secrets. The agent's session is streamed to OpenTelemetry via the OpenShell integration, and traces are stored in Tempo. When the agent finishes, it pushes its changes to the merge request branch, which triggers a new `<app>-pr-check` run.
+====
+
+==== Wait for the Agent to Complete
+
+The agent proposes application and test code changes in the form of a commit on the same merge request, then the tests are re-run automatically. This process can take 5–10 minutes total. You can watch the progress via EagleEye's campaign view and the OpenShell session log.
+
+The end result: the agent pushes a commit with the fix, `<app>-pr-check` re-runs, the tests pass, the validation table turns green, and the merge request becomes mergeable.
+
+Once the agent completes, EagleEye reflects the new state — the `wire-transfer-svc` row shows the checks have passed and the status changes to indicate it is waiting for a human to review and merge.
+
+image::m3-eagleeye-wts-waiting-merge.png["EagleEye showing wire-transfer-svc with checks passed, waiting for merge",link=_images/m3-eagleeye-wts-waiting-merge.png,window=_images]
+
+==== Merge and Deploy
+
+. In EagleEye, click the *Merge (waiting)* link in the `wire-transfer-svc` row to open the merge request in GitLab.
+. Review the agent's code changes and confirm the validation table is fully green. You may need to refresh the MR page — the easiest way is to click the merge request breadcrumb link at the very top of the page.
++
+image::m3-agent-fix-green.png["The merge request validation table with all checks passed after the agent's fix",link=_images/m3-agent-fix-green.png,window=_images]
++
+Click the *Changes* tab to review the code diffs from the agent's commit.
++
+image::m3-agent-fix-diffs.png["The agent's code changes in the merge request Changes tab",link=_images/m3-agent-fix-diffs.png,window=_images]
+. Click *Merge*.
+
+NOTE: If for whatever reason the agent's fix does not resolve the test failure, you can resume the remediation loop — the agent retries with different approaches. If it still cannot fix it, open the Dev Spaces link from the MR to pass off to a human to continue the work.
+
+=== Promote All Apps to Production
+
+All four `wire-transfer` applications should now have green builds and be deployed to QA. If you promoted `wire-transfer-audit`, `wire-transfer-notify`, and `wire-transfer-compliance` earlier when prompted, they may already be deployed to PROD.
+
+image::m3-eagleeye-all-qa.png["EagleEye showing all four wire-transfer apps deployed to QA",link=_images/m3-eagleeye-all-qa.png,window=_images]
+
+For each application, Argo Promoter has opened a promotion merge request in `acme-deployment` once QA was healthy and the Conforma policy gate passed. Each promotion MR verifies:
+
+* Image carries a valid cryptographic signature
+* SLSA provenance attestation is present
+* SBOM was uploaded for this build
+
+. In GitLab, navigate to the homepage and click on the `acme-deployment` project under `acme-{guid}`, then select *Merge requests* in the left navigation. You should see promotion MRs for each `wire-transfer` app.
+. Click on each merge request, and click *Merge* to merge them to PROD.
+
+image::m3-promotion-mrs.png["Promotion merge requests for the wire-transfer apps in acme-deployment",link=_images/m3-promotion-mrs.png,window=_images]
+
+After all promotion MRs are merged, navigate back to *EagleEye* → *CVE Remediations*, select the *Campaigns* tab, and confirm that all four apps show *patched* in both the QA and PROD columns.
+
+image::m3-eagleeye-org-json-all-patched.png["EagleEye campaign showing all four wire-transfer apps patched in QA and PROD",link=_images/m3-eagleeye-org-json-all-patched.png,window=_images]
+
+=== Verify in TPA
+
+. Switch to the *TPA* tab on the right (or https://tpa-{guid}.{openshift_cluster_ingress_domain}[open in a new tab^]) and sign in if needed.
+. Navigate to *SBOMs* → *All SBOMs* and type `wire-transfer` in the search filter. Each `wire-transfer` application should appear with the original build and the remediated build. Notice the vulnerability count is lower for the remediated builds compared to the original ones.
++
+image::m3-tpa-sbom-comparison-org-json.png["TPA showing wire-transfer SBOMs with reduced vulnerability counts after remediation",link=_images/m3-tpa-sbom-comparison-org-json.png,window=_images]
+. Open a remediated SBOM and search for the `org.json` coordinate. The vulnerable version (`20220320`) should be absent and the `.rhlw` build (`20220320.0.0.rhlw-00003`) should be present.
 
 [IMPORTANT]
 ====
-A count is not proof. TPA can only subtract advisories it holds. The reliable evidence is the SBOM contents: the vulnerable coordinate is gone and the `.rhlw` coordinate is there.
+Although the vulnerability count has gone down, the real proof is that TPA shows the new SBOM no longer contains the vulnerable library version — the original `org.json:json:20220320` is absent and the remediated `20220320.0.0.rhlw-00003` is present.
 ====
 
-The pipeline uploaded that SBOM. Nobody wrote a separate report.
+=== Confirm the Incidents Are Resolved
 
-== Confirm the Incidents Are Resolved
+. Switch to the *Snow* tab on the right (or https://snow-mock-snow-{guid}.{openshift_cluster_ingress_domain}[open in a new tab^]).
+. Click *Incidents opened today* to see the full list of incidents from this session.
+. Find the parent incident for the `org.json` remediation and click the caret (&#9654;) next to it to expand and see the child incidents — one per affected application — and their statuses.
++
+image::m3-snow-org-json-resolved.png["Snow showing the org.json parent incident expanded with resolved child incidents",link=_images/m3-snow-org-json-resolved.png,window=_images]
++
+Each child resolves when the application is running in production, not when the merge request is merged. The parent resolves when all children are resolved.
 
-. Return to Snow.
-. Open each parent from this module. A parent is *Resolved* only after every one of its children is resolved.
-. Open a child. A healthy rollout resolved it. A failed `build-push-to-main` or a rollout that never became healthy left it open and added a comment.
+=== View the Traceability Chain
 
-The incident closes when the application is running, not when the merge request is green.
+For a final look at the end-to-end flow, open the Traceability Chain view.
+
+. In the OpenShift Console, navigate to *EagleEye* → *Traceability Chain*.
+. In the application selector at the top, choose `wire-transfer-svc` to see the full chain for the most complex remediation you just completed.
+
+The traceability chain tells the complete story of a single release, from request to production. Every box links to the real object — the incident, the commit, the pipeline run, the merge request, the agent trace — and the badge on each box shows who acted: a person, the agent, or the platform.
+
+image::m3-traceability-chain-top.png["Traceability chain for wire-transfer-svc showing the change flow",link=_images/m3-traceability-chain-top.png,window=_images]
+
+At the top you can see the release status — `running in QA, PROD` — confirming the remediated code is live. Below that, *The change* section walks through each step:
+
+* *1. Issue* — the Snow incident that opened the remediation, linking to `#INC...` with the dependency coordinate and status
+* *2. Branch* — the working branch created by Renovate (`renovate/org.json-json-3.x`), with its commits
+* *3. Commits (2)* — the two commits on the branch, each linked to its GitLab diff: the initial Renovate-generated `pom.xml` bump (`[Lightwell] Update dependency...`), and the agent-generated `fix(adapt)` commit that adapted the application code to handle the new recursion limit
+* *4. Merge request* — the MR with its `<app>-pr-check` pipeline status showing *Succeeded*
+* *5. Agent fix* — the full agent remediation flow: *Checks* (failed) → *Plan* (remIQ analysis, passed) → *Approval* (`/approve-plan` by the user) → *Fix* (agent run, passed) → *Checks of the fix* (re-run, passed). Links to Agent Sandbox logs and traces are available here.
+
+image::m3-traceability-chain-bottom.png["Traceability chain for wire-transfer-svc showing build, delivery, and promotion gates",link=_images/m3-traceability-chain-bottom.png,window=_images]
+
+Scrolling down:
+
+* *6. Merged into main* — the merge commit, showing who merged it (the user)
+* *7. Build and sign* — the build pipeline run with the signed image hash and *Succeeded* status. The actor is `Platform: main pipeline, Tekton Chains` — the platform signed it, not a person.
+* *Delivery* section — shows promotion through each environment:
+** *QA*: promotion merged by GitOps Promoter (automatic), deployment confirmed with the `wire-transfer-svc` pod running
+** *Promotion Gates*: between QA and PROD, the Conforma policy gate and ArgoCD health check both passed
+** *PROD*: promotion merged by the user, deployment confirmed
+
+This is the audit trail — from a CVE advisory to a signed, attested, running application in production, with every actor, decision, and verification recorded.
+
+=== View the Release Dashboard
+
+For a broader operational view, navigate to *EagleEye* → *Release Dashboard* in the OpenShift Console. Select `wire-transfer-svc` from the application selector at the top.
+
+image::m3-release-dashboard.png["The EagleEye Release Dashboard for wire-transfer-svc showing QA and PROD environments",link=_images/m3-release-dashboard.png,window=_images]
+
+The Release Dashboard shows what is running in each environment right now and how it got there:
+
+* *QA and PROD environment cards* — both show *healthy* with the same commit (`e5e42dd`) deployed, confirming the remediated code is running in both environments. The PROD card shows *same as QA* and displays the Conforma and ArgoCD health gates that were passed.
+* *Gates on the running release* — the PROD card shows the `conforma` and `argocd-health` badges, with links to the *Build* and *Policy* artifacts that were verified before promotion.
+* *Deployments table* — below the environment cards, you can see every deployment to QA (and switch to the PROD tab), with the commit, the number of changes (commits, MRs, issues), and the promotion MR that promoted it. This is the deployment history for `wire-transfer-svc` — searchable, filterable, and linked to every artifact.
+* *Additional tabs* — *Release identity* shows the signed image details, and *Agent activity* shows all agent actions for this application.
+
+Take a moment to explore two links:
+
+. Click the *conforma* badge in the PROD card to view the Conforma policy gate checks that were evaluated before the image was allowed into production — image signature verification, SLSA provenance, and SBOM presence.
++
+image::m3-release-dashboard-conforma.png["Conforma policy gate results showing passed checks for image signature and provenance",link=_images/m3-release-dashboard-conforma.png,window=_images]
+
+. Click the shield icon (&#x1f6e1;) next to the image hash in the PROD card to view the Rekor transparency log entries. These are the cryptographic signatures recorded by Sigstore's Rekor — a tamper-evident, append-only log that proves this specific image was signed by this specific pipeline at this specific time. This is the unforgeable proof that what is running in production came from your trusted build system.
++
+image::m3-release-dashboard-rekor.png["Rekor transparency log entries for the wire-transfer-svc image",link=_images/m3-release-dashboard-rekor.png,window=_images]
+
+This dashboard is what an operations team uses day-to-day: at a glance, what is running, is it healthy, what changed, and who approved it.
 
 == Summary
 
-. You published a remediated artifact and Nexus raised `component CREATED`.
-. `lightwell-intake` opened a Snow parent, queried TPA, read `.lightwell/policy.json`, and opened a merge request for each platform-owned application.
-. `build-pull-request` tested the change, skipped `adapt` when the regression scan found no difference, and failed the run unless every measured row passed.
-. GitLab merged the `LOW` risk `benefits-mgmt-app` request once its pipeline succeeded. You merged the `HIGH` risk `wire-transfer-svc` request yourself.
-. On the red org.json path, remIQ opened a plan issue; `/approve-plan` (or Dev Spaces) adapted the same MR before merge.
-. `build-push-to-main` built, signed, promoted, and waited until Argo CD was Synced and Healthy.
-. The child incident resolved on that healthy rollout. The parent resolved when it had no open children.
+In two exercises, you saw the full Lightwell remediation lifecycle on the Red Hat application platform:
 
-=== Key Takeaways
+. *Exercise 1* — a `commons-text` security remediation flowed through intake, auto-merge, build, sign, Conforma gate, and production deployment with no human intervention except merging the PROD promotion MR.
+. *Exercise 2* — an `org.json` remediation hit four applications simultaneously. Two auto-merged, one required manual review due to its risk class, and one failed its tests — triggering remIQ static analysis, an AI agent fix in OpenShell, and human approval before merge.
 
-* *Scope* — intake asks TPA which applications contain the component.
-* *Evidence* — the validation table is filled by the pipeline before Merge is enabled.
-* *Red path* — a failed regression scan opens a remIQ plan; approval is on the issue, adapts land on the same MR.
-* *A person merges* — the policy changes the recommended action. It does not click Merge.
-* *The ticket follows the rollout* — a green pipeline that never becomes a healthy deployment leaves the incident open.
+This workshop uses six applications because it is a multi-person lab environment. But the architecture you just used is the same architecture that scales to hundreds of applications. When a Lightwell remediation lands, TPA identifies every affected application across the portfolio, the intake pipeline opens merge requests for all of them simultaneously, and each one follows its own path based on risk class and test outcomes. The platform handles the volume — the human reviews only the cases that need judgment.
 
-Continue to xref:conclusion.adoc[Module 4: Wrap-Up].
+=== Platform Capabilities Demonstrated
+
+* *OpenShift Pipelines (Tekton)* — event-driven intake, build, test, sign, promote
+* *Trusted Profile Analyzer* — blast-radius analysis: "which of my apps are affected?"
+* *Trusted Artifact Signer* — keyless signing with SLSA provenance
+* *Conforma* — promotion gates verifying signatures, provenance, and SBOMs
+* *Argo CD + Argo Promoter* — GitOps deployment with gated QA → PROD promotion
+* *OpenShell* — secure, sandboxed AI agent execution with default-deny egress
+* *Dev Spaces + OpenCode* — cloud IDE fallback when the agent needs human help
+* *Tempo + OpenTelemetry* — full traceability of agent actions
+
+=== Additional Technologies Demonstrated
+
+* *remIQ* — static analysis that gives the AI agent a head start, reducing token spend
+* *Snow* — ITSM tracking from detection through deployment
+* *EagleEye* — unified campaign dashboard (custom OpenShift extension)
+
+Lightwell provided the remediated artifact. The Red Hat application platform made sure it reached production — built, tested, signed, attested, promoted, deployed, and tracked — in minutes instead of weeks.

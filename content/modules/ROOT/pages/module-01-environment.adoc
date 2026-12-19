@@ -9,86 +9,85 @@ This module orients you to the pre-deployed environment. Everything described he
 
 == Your Company: Acme Inc.
 
-You are a platform engineer at Acme Inc., a financial services company. Your team manages three Java applications:
+You are a platform engineer at Acme Inc., a financial services company. AI-driven vulnerability discovery has accelerated the rate of new CVE disclosures, and your CTO is demanding the organization get ahead of it. Acme has signed up for Red Hat Lightwell to get access to remediated open source packages — but the packages alone are not enough. Your job is to make sure remediations actually reach production, quickly and safely, across Acme's entire application portfolio.
+
+Your team manages six Java applications, organized by the wire-transfer product line and supporting services:
 
 [cols="2,1,3",options="header"]
 |===
 | Application | Risk | Description
 | `wire-transfer-svc` | *High* | Customer-facing wire transfer processing service. Subject to PCI-DSS and SOX compliance. Downtime or security incidents have direct business impact.
-| `benefits-mgmt-app` | *Low* | Internal employee benefits enrollment application. Used by HR during enrollment periods. Not customer-facing; brief downtime is tolerable.
-| `report-generator-app` | *Low* | Internal scheduled report generation service. Runs batch jobs for compliance and analytics. No real-time availability requirements.
+| `wire-transfer-compliance` | *High* | Regulatory compliance validation service. Validates transactions against regulatory rules. Changes require human review due to audit requirements.
+| `wire-transfer-audit` | *Low* | Internal audit logging service. Records transaction history for internal review. No external-facing APIs.
+| `wire-transfer-notify` | *Low* | Internal notification dispatch service. Sends alerts to internal systems. Not customer-facing; brief downtime is tolerable.
+| `benefits-mgmt-app` | *Low* | Internal employee benefits enrollment application. Used by HR during enrollment periods.
+| `report-generator-app` | *Low* | Internal scheduled report generation service. Runs batch jobs for compliance and analytics.
 |===
 
-All three applications are stored in your GitLab instance under the `acme-{guid}` group. Each has intentionally outdated dependencies with known CVEs — that is the point.
+All six applications are stored in your GitLab instance under the `acme-{guid}` group. Each has intentionally outdated dependencies with known CVEs — that is the point. Each application also carries a `.lightwell/policy.json` file that declares its risk class and approval policy, which the platform uses to decide how far a remediation can auto-promote.
 
-== The Platform Components
+== The Platform
 
 Every component you will use, with its credentials, is listed in the *Lab access and credentials* block at the top of this page. Expand it whenever you need a URL or a password — it is repeated at the start of every module so you never have to come back here for it.
 
-You will visit these as needed throughout the lab.
+This lab runs on a single OpenShift cluster. Here is what is deployed and where each piece fits.
 
-=== Red Hat OpenShift
+image::lwarch.png["Lab architecture: five layers from supply chain through production",link=_images/lwarch.png,window=_images]
 
-The application platform underneath everything in this lab. Every component listed below — GitLab, Nexus, TPA, Argo CD, Ansible Orchestrator, Snow, and the AI agents — runs on OpenShift. The platform provides the develop, secure, deploy, and monitor capabilities they all rely on: container builds and image registries, role-based access control and security context constraints, operator-managed infrastructure, service networking, and the web console you will use to observe pipelines, deployments, and pod health. Whether you are running a quick dependency bump or a full AI-assisted remediation, OpenShift is the platform that makes the pipeline possible.
+The color coding: [.underline]#red# = Red Hat products, [.underline]#yellow# = AWS (the LLM provider in this lab), [.underline]#gray# = open source or third-party components.
 
-=== Ansible Orchestrator
+=== Supply Chain
 
-Drives the full automation workflow. Receives events from the artifact manager, dispatches queries to TPA, hands off to AI agents, and tracks the entire flow through Snow.
+*Lightwell Network* — publishes remediated, signed `.rhlw` builds of open source components. In this lab, a simulated Lightwell repository is hosted in your Nexus artifact manager with the same structure as the real thing.
 
-* *Quick Win:* Not used.
-* *Full Automation:* Orchestrates the entire remediation pipeline end to end.
+*Nexus Artifact Manager* — mirrors Lightwell artifacts locally, serves as a Maven build cache, and hosts an OCI container registry for your built images. When a new `.rhlw` artifact lands, Nexus fires a webhook that triggers the intake pipeline.
 
-=== Trusted Profile Analyzer (TPA)
+*Renovate* — an open source dependency update tool. Watches the Lightwell mirror for new versions and creates merge requests to bump dependencies. Used in the quick win path.
 
-Stores and queries SBOMs generated by your builds. Each participant has their own dedicated TPA instance, so you only see data for your own applications.
+*GitLab* — hosts source code for all six Acme applications. Merge requests trigger Pipelines as Code builds automatically.
 
-* *Quick Win:* You compare SBOMs after the build to confirm the fix landed.
-* *Full Automation:* The orchestrator actively queries TPA to find which applications are affected by a CVE.
+*Snow* — IT Service Management (ITSM) ticketing. A parent incident is opened when a new Lightwell artifact is detected, and child incidents track each affected application through the pipeline. Any ITSM platform works here — ServiceNow, Jira Service Management, BMC Helix, or Freshservice.
 
-=== Trusted Artifact Signer (TAS) and Tekton Pipelines
+=== Platform Hub
 
-Tekton compiles the application, generates an SBOM, and pushes the container image to the OCI registry. Pipelines trigger automatically when a merge request is merged in GitLab. Trusted Artifact Signer provides keyless signing via Sigstore (Fulcio + Rekor), so every image built by Tekton is cryptographically signed without managing long-lived keys.
+*Trusted Profile Analyzer (TPA)* — SBOM storage and vulnerability correlation. TPA answers the critical question: "which of my applications are affected by this CVE?" Each participant has their own dedicated TPA instance.
 
-* *Both paths:* Tekton builds and TAS signs the patched application after you (or the AI) approve a merge request.
+*Trusted Artifact Signer (TAS)* — keyless image signing via Sigstore (Fulcio + Rekor). Every image built by Tekton is cryptographically signed. The Rekor transparency log proves what was signed, when, and by which pipeline.
 
-=== Argo CD
+*Argo CD* — GitOps deployment engine. Each application has a QA and a production environment. Argo Promoter controls gated promotion between them — an image moves to production only when it passes Conforma policy checks.
 
-Detects new container images and deploys them to the target environment.
+*EagleEye* — a custom OpenShift plugin providing a unified remediation campaign dashboard. It is not part of OpenShift out of the box — think of it as a customer's custom extension that brings the agentic SDLC together in one view. Everything it shows comes from the standard platform components around it.
 
-NOTE: In this lab, Argo CD deploys straight to production. Real-world customers typically configure multiple stages — test, staging, production — each with its own sync policy and approval gate.
+*Keycloak* — authentication, authorization, and SSO for all components.
 
-* *Both paths:* Argo CD deploys the newly built image to production after the pipeline completes.
+*Observability Stack (Tempo + OpenTelemetry)* — captures distributed traces from agent sessions. Drill into traces from the OpenShift console or via EagleEye to see exactly what the agent did — LLM calls, tool use, and timing.
 
-=== GitLab
+=== Dev Cluster
 
-Source code for your three Acme applications. Each app has a `pom.xml` with vulnerable dependencies and a `renovate.json` that configures the Lightwell preset.
+*OpenShift Pipelines (Tekton)* — builds, tests, signs, and promotes applications. The `lightwell-intake` pipeline fires when a new `.rhlw` artifact lands — it opens a Snow incident, queries TPA for affected applications, and creates merge requests for each one.
 
-* *Quick Win:* Renovate creates merge requests here. Merging triggers the CI pipeline.
-* *Full Automation:* AI agents create merge requests here. Low-risk ones are auto-approved; high-risk ones wait for you.
+*Dev Spaces* — cloud IDE on OpenShift. When a remediation requires manual review or the agent cannot resolve a failure, Dev Spaces provides an instant environment with the right branch and an AI coding assistant (OpenCode) already configured.
 
-=== Renovate
+*OpenCode* — the AI coding agent that proposes fixes when a remediation breaks a test.
 
-A dependency update tool that creates merge requests when it finds newer versions. Installed at the cluster level; you trigger scans by creating `RenovateJob` custom resources.
+*Agent Sandbox (OpenShell)* — secure, sandboxed execution for AI agents. Default-deny network egress, credential injection via providers (not copied secrets), and OpenTelemetry integration for full traceability.
 
-* *Quick Win:* You create a RenovateJob and watch it generate merge requests.
-* *Full Automation:* Not used — the AI agents handle remediation instead.
+=== AI Cluster
 
-=== Snow
+*MaaS (Model as a Service)* — hosts the LLM. The model (Amazon Ergo in this lab) is swappable — any model served through Red Hat AI works.
 
-Snow is the IT Service Management (ITSM) ticketing system used in this lab to track remediation from detection through deployment. In production, any ITSM platform works here — ServiceNow, Jira Service Management, BMC Helix, or Freshservice, for example.
+*OpenShell* — enforces sandboxed execution of agent sessions on this tier.
 
-* *Quick Win:* Not used.
-* *Full Automation:* The Ansible Orchestrator opens a ticket at the start and updates it at every stage — TPA analysis, AI assessment, MR creation, build, deploy, and closure.
+*Remediation Agents / remIQ* — static analysis using knowledge graphs to build remediation plans from backport briefs. Gives the LLM rich context for its fix, reducing token spend and improving accuracy. remIQ is deterministic — no LLM required for the analysis itself.
 
-=== Lightwell Repository (Simulated)
+=== Stage and Prod
 
-Lightwell publishes remediated, signed builds of open source components — the `.rhlw-NNNNN` versions you read about in Module 0. In a production environment, these would be fetched from `packages.redhat.com` with an active Lightwell subscription.
+*Spring Boot, Quarkus, and JEE applications* — your Acme apps, deployed to QA and production environments.
 
-For this lab, a *simulated* Lightwell repository is hosted in your dedicated artifact manager (Sonatype Nexus). It contains the same artifact structure as the real Lightwell repository — Maven metadata, POMs, and JARs with `.rhlw` version suffixes — so the automation behaves identically. The artifact manager also serves as a Maven build cache and an OCI container registry for your built images. In production, any Maven-compatible artifact manager works — JFrog Artifactory, Sonatype Nexus, or even a simple Maven proxy.
+*Argo Promoter* — gates promotion between QA and production based on policy.
 
-* *Quick Win:* Renovate watches this repository for new `.rhlw` versions and creates merge requests.
-* *Full Automation:* The artifact manager fires an event when a new artifact arrives, triggering the Ansible Orchestrator workflow.
+*Conforma Policy Gates* — verifies image signatures, SLSA provenance, and SBOM presence before any image reaches production. If any check fails, promotion is blocked.
 
-== Ready?
+== What's Next
 
-Continue to xref:module-02-renovate.adoc[Module 2: Quick Win — Automated Dependency Updates].
+In Module 2, you will publish your first Lightwell remediation — a patched `tomcat-embed-core` — into Nexus and watch Renovate detect it, open a merge request on `report-generator-app`, and kick off the build pipeline. You will merge the MR, see the signed image deploy to QA, and confirm in TPA that the vulnerability count has dropped. It is the fastest way to see the value of Lightwell — and it will also show you exactly where this approach runs out of steam.

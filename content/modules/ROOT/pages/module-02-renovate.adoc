@@ -14,7 +14,7 @@ In this lab we use https://docs.renovatebot.com/[Renovate^] as the dependency ma
 * Schedule scans during off-hours to avoid disrupting development
 * Apply different policies per repository or dependency type (e.g. auto-merge test dependencies, require review for production frameworks)
 
-For this workshop we are *not* enabling auto-merge, so you can inspect every result before it lands. See the https://docs.renovatebot.com/[Renovate documentation^] for the full set of configuration options.
+In this workshop, Argo Promoter manages promotion through QA and production environments (which you will explore more in the next module). The `report-generator-app` is a low-risk application — once you manually approve the code change by merging the MR, it will be auto-promoted to the QA environment. Production promotion always requires explicit approval. See the https://docs.renovatebot.com/[Renovate documentation^] for the full set of configuration options.
 
 == Setup
 
@@ -54,13 +54,15 @@ You should see `Login successful` and your user name displayed. This gives you a
 
 === Creating the Scan Job
 
-Renovate is already installed on the cluster. A `renovate-runner` service account and its credentials are provisioned in your namespace. Create a `RenovateJob` custom resource to tell Renovate what to scan — run the following command in the terminal on the right:
+Renovate can be run many ways — as a hosted app, as a CLI via npm or Docker, as a GitHub Action, as a GitLab CI pipeline, or self-hosted at enterprise scale. In this lab we use the https://github.com/mogenius/renovate-operator[Renovate Operator^], an open source Kubernetes operator that manages Renovate as a native cluster workload with CRD-based scheduling, a built-in web UI, and parallel job execution. This makes Renovate a first-class citizen on OpenShift alongside Tekton, Argo CD, and the other operators you're already familiar with.
+
+A `renovate-runner` service account and its credentials are already provisioned in your namespace. Create a `RenovateJob` custom resource to tell Renovate what to scan — run the following command in the terminal on the right:
 
 [source,yaml,role=execute,subs=attributes+]
 ----
 cat <<'EOF' | oc apply -f -
 apiVersion: renovate-operator.mogenius.com/v1alpha1
-kind: RenovateJob
+kind: RenovateJob`
 metadata:
   name: renovate-{guid}
   namespace: {user}-renovate
@@ -118,6 +120,7 @@ spec:
             "enabled": false
           }
         ],
+        "fetchChangeLogs": "off",
         "dockerfile": { "enabled": false },
         "github-actions": { "enabled": false }
       }
@@ -164,7 +167,7 @@ When Red Hat publishes a new Lightwell remediation, two things happen:
 
 The OSV metadata is key: Red Hat publishes machine-readable https://ossf.github.io/osv-schema/[OSV^] vulnerability data for every Lightwell remediation. This allows security scanners, SBOMs, and platforms like TPA to automatically recognize which CVEs a given `.rhlw` version resolves — closing the loop between remediation and verification without manual triage.
 
-For this step, you will briefly play the role of a Lightwell release engineer and publish a new remediation for the embedded Tomcat (one of the vulnerable dependencies in `report-generator-app`). Run the following command in the terminal on the right:
+For this step, you will briefly play the role of a Lightwell release engineer and publish a new remediation for the embedded Tomcat (one of the vulnerable dependencies in `report-generator-app`) to your local Lightwell repository hosted in Nexus. Run the following command in the terminal on the right:
 
 [source,bash,role=execute,subs=attributes+]
 ----
@@ -192,10 +195,10 @@ The script discovers your artifact manager and TPA instances automatically, publ
 
 === Verifying the Remediation in the Artifact Manager
 
-. Switch to the *Nexus* tab on the right (or https://nexus-lightwell-nexus-{guid}.{openshift_cluster_ingress_domain}[open it in a new tab^]). Log in with `admin` / `{password}`. If the left navigation is hidden, click the menu button (&#9776;) in the upper-left corner, then click *Browse*.
+. Switch to the *Nexus* tab on the right (or https://nexus-lightwell-nexus-{guid}.{openshift_cluster_ingress_domain}[open it in a new tab^]). You can browse anonymously — if prompted to log in, use `admin` / `{password}`. If the left navigation is hidden, click the menu button (&#9776;) in the upper-left corner, then click *Browse*.
 . Select the `lightwell-remediated` repository. Navigate to `/org/apache/tomcat/embed/tomcat-embed-core/9.0.83.rhlw-00001/` — you should see the POM and JAR that the publish script uploaded.
 +
-NOTE: You are logging in as `admin` because this is your dedicated artifact manager — each workshop participant gets their own. In a production environment, this would be your organization's artifact repository administrator.
+NOTE: This is your dedicated artifact manager — each workshop participant gets their own. In a production environment, this would be your organization's artifact repository.
 +
 image::nexus-remediation-detail.png[Nexus showing the tomcat-embed-core 9.0.83.rhlw-00001 artifact,link=_images/nexus-remediation-detail.png,window=_images]
 +
@@ -265,9 +268,9 @@ NOTE: In this lab, `tomcat-embed-core` was explicitly pinned in `pom.xml` so Ren
 
 . Before you can merge, a Pipelines-as-Code pipeline must finish and report success. Scroll to the bottom of the merge request — if you see *Merge blocked: Pipeline must succeed*, the pipeline is still running. This is expected and usually takes about 90 seconds.
 +
-While you wait, you can follow the pipeline: click *Pipeline #<n>* in the merge request widget, then click the *Pipelines as Code CI / build-pull-request* link to open the running pipeline in the OpenShift Console. This pipeline runs basic tests against the remediated dependency to make sure nothing is broken before you merge.
+While you wait, you can follow the pipeline: click *Pipeline #<n>* in the merge request widget, then click the *Pipelines as Code CI* link to open the running pipeline in the OpenShift Console. This pipeline (`<app>-pr-check`) runs basic tests against the remediated dependency to make sure nothing is broken before you merge.
 +
-image::m2-build-pull-request-pipeline.png["The build-pull-request PipelineRun in the OpenShift Console showing all test tasks succeeded",link=_images/m2-build-pull-request-pipeline.png,window=_images]
+image::m2-build-pull-request-pipeline.png["The pr-check PipelineRun in the OpenShift Console showing all test tasks succeeded",link=_images/m2-build-pull-request-pipeline.png,window=_images]
 +
 IMPORTANT: You cannot merge until the pipeline passes. This is enforced by GitLab — the *Merge* button is disabled until all checks are green. This ensures that even a simple version bump is validated before it reaches your main branch.
 
@@ -282,15 +285,70 @@ IMPORTANT: You cannot merge until the pipeline passes. This is enforced by GitLa
 +
 image::pipeline-run-renovate.png[Tekton pipeline building the remediated app,link=_images/pipeline-run-renovate.png,window=_images]
 
-. Watch the pipeline steps:
+. Watch the pipeline tasks:
 +
-.. *Clone* — fetches the updated source from GitLab
-.. *Build* — compiles the application with the remediated dependency
-.. *Generate SBOM* — produces a CycloneDX SBOM for the new build
-.. *Sign* — signs the container image using Trusted Artifact Signer
-.. *Push* — pushes the signed image to the registry
+.. *fetch-source* — clones the updated source from GitLab
+.. *verify-dependency-signatures* — verifies that the Lightwell remediation artifacts carry valid Red Hat cryptographic signatures, checked against Red Hat's published public keys, before the build begins
+.. *run-tests* — runs `mvn verify` to execute unit and integration tests against the remediated dependency
+.. *maven-build* — compiles the application and packages the artifact
+.. *build-image* — builds and pushes the container image to the OCI registry. Tekton Chains signs the image after the run completes
+.. *attest-dependency-report* — records which dependencies were used in the build as a signed attestation, providing provenance for the remediated artifacts
+.. *generate-upload-sbom* — produces a CycloneDX SBOM and uploads it to TPA
+.. *promote-to-deployment-repo* — commits the new image tag to the `acme-deployment` repository, triggering the GitOps promotion flow
+
+.How does dependency signature verification work?
+[%collapsible]
+====
+The `verify-dependency-signatures` task checks every dependency artifact before the build begins. It works in two ways depending on the source:
+
+* *Maven Central dependencies* — PGP `.asc` signatures are fetched from the Nexus proxy and verified against a set of trusted public keys stored in a `maven-trusted-pgp-keys` ConfigMap in your build namespace. This ConfigMap contains armored PGP public keys for major publishers like Jackson, Quarkus/Red Hat, Netty, Apache Commons, and others. Adding a new trusted publisher is a ConfigMap update — no image rebuild required.
+* *Lightwell `.rhlw` dependencies* — verified against Sigstore provenance bundles using cosign, checked against the PNC Provenance Signing Key from Red Hat. Cosign is downloaded from the cluster's Trusted Artifact Signer.
+
+Each dependency is categorized: `integrity_and_identity` (signature valid and signing key is in the trust store), `integrity_only` (signature valid but key not in trust store), `missing` (no signature available), or `failed` (bad signature). The full report is then attached to the built container image as a signed OCI attestation by the `attest-dependency-report` task, making it discoverable and verifiable downstream.
+
+To view the trusted keys ConfigMap: in the OpenShift Console, navigate to *Workloads* → *ConfigMaps*, select the `build-{guid}` namespace from the dropdown, and find `maven-trusted-pgp-keys`. Click on it to see the armored PGP public keys that the pipeline uses.
+
+image::m2-trusted-pgp-keys-configmap.png["The maven-trusted-pgp-keys ConfigMap in the OpenShift Console showing trusted publisher keys",link=_images/m2-trusted-pgp-keys-configmap.png,window=_images]
+====
+
+At this point, the application is remediated and the new container image is built, signed, and pushed to the registry. The pipeline commits the new image tag to the `acme-deployment` repository, which triggers the hydration and promotion flow — Argo CD deploys the patched application to QA automatically. Production promotion requires merging a separate promotion MR that only opens once the Conforma policy gate passes (image signature, SLSA provenance, SBOM). You will explore this promotion flow in depth in the next module, but let's get a sneak peek now.
+
+=== Promoting to Production
+
+. In GitLab, navigate back to the home page and open the `acme-{guid}/acme-deployment` project.
+. Click *Merge requests* in the left navigation. You should see an open promotion MR for `report-generator-app` — this was created by Argo Promoter once the application was healthy in QA.
 +
-At this point, the application is remediated and the new container image is built, signed, and ready to go into production or other environments (e.g. using OpenShift GitOps / Argo CD). We'll explore how remediated builds are deployed to production in the next module. But for now, it's enough to verify that the vulnerabilities are resolved, which we'll do next.
+image::m2-promotion-mr.png["The promotion merge request for report-generator-app in acme-deployment",link=_images/m2-promotion-mr.png,window=_images]
+. Open the merge request. At the bottom of the MR you will see a pipeline status — click *Pipeline #_xxx_ passed* to open the pipeline detail.
++
+image::m2-promotion-mr-pipeline-link.png["The promotion MR showing Pipeline passed",link=_images/m2-promotion-mr-pipeline-link.png,window=_images]
+. In the pipeline view, click on the *conforma* step to see its output. This is the Conforma policy gate — it verifies:
++
+* The image carries a valid cryptographic signature (Tekton Chains / Sigstore)
+* SLSA provenance attestation is present
++
+image::m2-conforma-pipeline.png["The conforma step output showing signature and provenance checks passed",link=_images/m2-conforma-pipeline.png,window=_images]
++
+These are the same checks that gate every production promotion in the next module. No image reaches production without passing them.
+
+. Return to the merge request and click *Merge* to promote `report-generator-app` to production.
+
+=== Confirm the App Is Running in Production
+
+. Switch to the *OpenShift Console* tab. In the left-hand menu, navigate to *Workloads* → *Topology* and select the `{user}-app` namespace from the project dropdown.
++
+You should see all six Acme applications with both QA and PROD deployments (12 total)
++
+NOTE: For simplicity in this multi-person workshop, QA and PROD environments for all six sample applications share the same namespace. In a real environment, these would be separate namespaces or even separate clusters.
++
+image::m2-topology-qa-prod.png["The OpenShift Topology view showing QA and PROD deployments for all six apps",link=_images/m2-topology-qa-prod.png,window=_images]
+
+. Find the `report-generator-app-prod` circle. Click the open icon (the arrow in the upper right of the circle) to open the production version of the application in a new tab.
+. Confirm in the application's footer that the new remediated build is running. If the footer still shows `v1.0-build`, the rollout may not have completed yet — wait a few moments and reload the page.
++
+image::m2-app-prod-footer.png["The report-generator-app running in production with the remediated build visible in the footer",link=_images/m2-app-prod-footer.png,window=_images]
+
+Now let's verify that the vulnerabilities are resolved.
 
 == Verify
 
@@ -317,19 +375,18 @@ You have just completed the *Quick Win* path:
 . The dependency management tool detected the new `.rhlw` version and created a merge request
 . You reviewed and approved the change
 . Tekton built and signed the patched application with a SLSA Level 3 compliant software supply chain
-. The remediated application was rolled out into production (in a real environment, this would progress through dev, test, and staging first)
+. The remediated application was deployed to QA automatically via Argo CD
 . TPA confirms the vulnerabilities are resolved — the OSV advisories that flagged the old version no longer match the remediated build
 
-This is the lowest-effort way to start automating Lightwell remediations — no AI, no orchestration, no ticket management. The OSV metadata published alongside every remediation means your existing security tooling (TPA, Grype, Trivy, or any OSV-compatible scanner) automatically recognizes the fix without manual CVE-to-patch mapping. And because the pipeline uses Tekton Chains for signing and attestation, every build meets SLSA Level 3 compliance out of the box.
+This is the lowest-effort way to start automating Lightwell remediations — no AI, no orchestration, no ticket management. The quick win path relies on your existing CI infrastructure: in this workshop that is OpenShift Pipelines (Tekton) with Tekton Chains for signing and attestation, which gives you SLSA Level 3 compliance out of the box. If your organization uses Jenkins, GitLab CI, or another build system, the Renovate-driven dependency bump still works — but capabilities like keyless signing, SLSA provenance, and SBOM generation depend on what your CI system supports. The OSV metadata published alongside every remediation means your existing security tooling (TPA, Grype, Trivy, or any OSV-compatible scanner) automatically recognizes the fix without manual CVE-to-patch mapping regardless of your CI system.
 
 === Tradeoffs
 
-The Quick Win path works well for a handful of applications and a manageable volume of remediations. But it has limits:
+The Quick Win path works well for a handful of applications and a manageable volume of remediations. But consider what just happened — and what did not:
 
-* *Scale* — when Lightwell publishes dozens or hundreds of remediations per week across your portfolio, the merge request volume becomes unmanageable for human reviewers.
-* *Context* — dependency management tools create merge requests mechanically. They do not assess business risk, check whether the affected application is customer-facing or internal, or correlate with your ITSM system.
+* *One app at a time* — you remediated `report-generator-app` in isolation. TPA can tell you which other applications are affected by the same CVE, but you have no scalable way to apply remediations across all of them — you would need to repeat this process for every affected application manually.
+* *No behavioral safety net* — Renovate bumped the version and the tests passed. But what happens when a Lightwell remediation changes behavior — when the vulnerability that was patched was something your application depended on? A dependency scanner cannot detect that; only a CI system with good test coverage can, and even then, someone needs to write the fix.
+* *No centralized tracking* — there is no incident, no audit trail, no single view of which applications have been patched and which have not. At scale, this becomes unmanageable.
 * *Auto-merge helps, but only so far* — https://docs.renovatebot.com/key-concepts/automerge/[auto-merge^] is great for updates where you would click "merge" anyway: lock file maintenance, dev-only dependencies, patch-level bumps with good test coverage. But for production frameworks, compliance-sensitive services, or anything without strong test coverage, human review remains essential — and at scale, that review needs context that a dependency scanner alone cannot provide.
 
-For organizations that need to handle volume, assess risk, and maintain an audit trail, the next module introduces the *Full Automation* path. OpenShift provides the hybrid cloud platform for running and securing applications at scale. Ansible provides enterprise IT automation at scale. Together with AI agents and your ITSM systems, they triage, assess, and route remediations based on business context.
-
-Continue to xref:module-03-ai-remediation.adoc[Module 3: Full Automation — AI-Assisted Remediation].
+For organizations that need to handle volume, assess risk, and maintain an audit trail, the next module introduces the *Full Automation* path — event-driven intake, blast-radius analysis across your portfolio, AI-assisted remediation when behavior changes, cryptographic provenance gates, and ITSM tracking from detection through deployment.

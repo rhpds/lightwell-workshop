@@ -9,13 +9,20 @@ There is nothing to run here. Read it through, then start Module 1.
 
 == What is Red Hat Lightwell?
 
+[quote, Every CTO&#44; always]
+____
+We bought the patches. Why are they still not in production?
+____
+
 Lightwell is a joint initiative between Red Hat and IBM focused on securing the open source software supply chain. It extends Red Hat's proven model of enterprise open source maintenance by providing access to security remediations and mitigations far beyond our traditional product footprint.
 
 In practice, that means remediated rebuilds of open source components. When a CVE lands against a widely used library, Red Hat rebuilds the affected version with the fix applied, signs it, and publishes it together with machine-readable metadata describing which CVEs that rebuild resolves. The rebuild keeps the upstream version number and the original API, with an `.rhlw` suffix marking it as remediated — so adopting it is a version bump rather than an upgrade.
 
 image::lightwell-product-icon.png["Lightwell product icon: a translucent red cube assembled from smaller blocks, resting on concentric tracks dotted with small spheres",link=_images/lightwell-product-icon.png,window=_images]
 
-That matters because the slow part of patching is rarely the patch. It is finding a fixed version you trust, or backporting one yourself, and then proving to everyone downstream that it is safe to take. Lightwell removes that step. This lab exists to show what you can build once it is gone: if a trustworthy fixed artifact simply arrives, remediation becomes plumbing — notice the new build, work out which applications use the component, raise the change, ship it. The rest of this lab automates that plumbing two different ways.
+That matters because the slow part of patching is rarely the patch. It is finding a fixed version you trust, or backporting one yourself, and then proving to everyone downstream that it is safe to take. Lightwell removes that step — but removing it is only half the problem. A remediated artifact sitting in a repository is not a remediated application running in production. Until the fix is built into your images, tested, signed, promoted through your environments, and deployed, the vulnerability is still live. Lightwell's value is zero until the packages it produces are consumed by your applications and running in production.
+
+This lab exists to show what you can build once a trustworthy fixed artifact simply arrives: remediation becomes plumbing — notice the new build, work out which applications use the component, raise the change, ship it. The rest of this lab automates that plumbing two different ways.
 
 === How Lightwell Delivers Remediations
 
@@ -49,7 +56,7 @@ SBOMs matter because modern applications are mostly other people's code. A Java 
 Without SBOMs, answering it means grepping build files across every repository, and you will miss things — transitive dependencies do not appear in your `pom.xml`. With SBOMs, it is a database query: *which SBOMs contain `commons-fileupload` at a version below 1.5?*
 
 .Only the top row is visible in your build file. The CVE is two levels down.
-[mermaid]
+[mermaid, width=100%]
 ----
 flowchart TD
   App["payments-api"]
@@ -66,6 +73,12 @@ flowchart TD
 ----
 
 In this lab, SBOMs are stored and queried in *Red Hat Trusted Profile Analyzer* (RHTPA). In the quick win path you will generate SBOMs as part of the build; in the full automation path, RHTPA actively identifies which of your applications are affected by a given CVE.
+
+== What is OSV?
+
+https://ossf.github.io/osv-schema/[OSV^] (Open Source Vulnerabilities) is an open, machine-readable format for describing vulnerabilities in open source packages. Unlike CVE records, which identify a flaw but leave affected-version ranges and package coordinates to other databases, an OSV entry includes the exact package ecosystem, affected version ranges, and fixed-in versions — everything a tool needs to automatically determine whether a specific dependency is vulnerable.
+
+Lightwell publishes OSV advisories alongside every remediated artifact. These advisories describe which CVEs the `.rhlw` rebuild resolves and which versions are affected. That means any OSV-compatible scanner — TPA, Grype, Trivy, or your own tooling — can automatically recognize the fix without manual CVE-to-patch mapping. When you see TPA match a vulnerability to your SBOM and then clear it after a remediation, OSV data is what makes that possible.
 
 == A Note on VEX
 
@@ -101,10 +114,10 @@ This lab demonstrates two approaches to automating CVE remediation with Lightwel
 
 === Quick Win — Automated Dependency Updates
 
-The simplest path. No AI, no orchestration. https://docs.renovatebot.com/[Renovate^] (an open source dependency update tool) watches your Lightwell mirror for new remediated versions and mechanically creates merge requests to bump your dependencies. Standard CI/CD handles the rest.
+The simplest path. No AI, no orchestration — just your existing CI infrastructure for rebuild and re-test. https://docs.renovatebot.com/[Renovate^] (an open source dependency update tool) watches your Lightwell mirror for new remediated versions and mechanically creates merge requests to bump your dependencies. Standard CI/CD handles the rest.
 
 .Quick Win: Lightwell + Renovate + CI/CD (click to enlarge)
-[mermaid, role=expand]
+[mermaid, role=expand, width=100%]
 ----
 flowchart TB
   LW["Lightwell<br/>Repository"]
@@ -118,42 +131,59 @@ flowchart TB
   style MR fill:#cfe2ff,stroke:#0d6efd,stroke-width:2px
 ----
 
-You will use this path to remediate the *report-generator-app* — a low-risk internal reporting service.
+You will use this path to remediate the *report-generator-app* — a low-risk internal reporting service. It is effective for a single application and a manageable volume of remediations, but it has limitations you will see firsthand — no blast-radius visibility across your portfolio, no handling of behavioral changes when a patch breaks a test, no cryptographic provenance gates between environments, and no campaign tracking.
 
 === Full Automation — AI-Assisted Remediation
 
-The enterprise path. An event-driven workflow queries RHTPA to find affected applications, dispatches AI coding agents running on https://opencode.ai/[OpenCode^] to write the change, and maintains a Snow ITSM ticket throughout. Whether a human signs off is decided by each application's own policy file, not by the agent: low-risk applications merge automatically, high-risk ones wait for a reviewer.
+The enterprise path. An event-driven pipeline detects the new Lightwell artifact, queries RHTPA to identify every affected application, and launches a remediation campaign across all of them simultaneously. Each application's own policy file determines whether the merge request is auto-approved or held for a human reviewer. When a remediation changes behavior and a test fails, an AI coding agent running in a secure https://openshell.dev/[OpenShell^] sandbox analyzes the failure, proposes a fix, and pushes it to the same merge request. Every image is signed, attested, and gated by a Conforma promotion policy before it reaches production. Snow tracks the incident from detection through deployment.
 
-.Full Automation: Lightwell + Ansible Orchestrator + AI + Snow (click to enlarge)
-[mermaid, role=expand]
+.Full Automation: Lightwell + AI + Conforma + Snow (click to enlarge)
+[mermaid, role=expand, width=100%]
 ----
 flowchart TB
   LW["Lightwell<br/>Repository"]
   NX["Nexus<br/>mirror"]
-  AO["Ansible<br/>Orchestrator"]
+  IT["Intake<br/>Tekton trigger"]
   TPA["RHTPA<br/>SBOM analysis"]
-  AI["AI Agents<br/>risk + MRs"]
-  MR["GitLab MRs<br/>auto + manual"]
+  BB["Generate<br/>backport brief"]
+  MR["GitLab MRs<br/>per affected app"]
   TK["Tekton<br/>build + sign"]
-  AC["Argo CD<br/>deploy"]
-  OS["OpenShift<br/>production"]
+  CFQ["Conforma<br/>QA gate"]
+  QA["Argo CD<br/>deploy to QA"]
+  CFP["Conforma<br/>PROD gate"]
+  PR["Argo CD<br/>deploy to PROD"]
   SN["Snow<br/>updated throughout"]
-  LW --> NX --> AO --> TPA --> AI --> MR --> TK --> AC --> OS
-  AO -.-> SN
+  RP["remIQ<br/>static plan"]
+  HA["Human<br/>approves plan"]
+  AI["AI Agent<br/>OpenShell sandbox"]
+  DS["Dev Spaces +<br/>OpenCode"]
+  LW --> NX --> IT --> TPA --> BB --> MR --> TK --> CFQ --> QA --> CFP --> PR
+  MR -. "test fails" .-> RP
+  RP -. "plan created" .-> HA
+  HA -. "approved" .-> AI
+  AI -. "fix pushed" .-> MR
+  AI -. "still failing" .-> DS
+  DS -. "manual fix" .-> MR
+  IT -.-> SN
   TPA -.-> SN
-  AI -.-> SN
-  MR -.-> SN
-  OS -.-> SN
+  PR -.-> SN
   style MR fill:#cfe2ff,stroke:#0d6efd,stroke-width:2px
   style SN fill:#fff3cd,stroke:#997404
+  style RP fill:#e8f5e9,stroke:#2e7d32
+  style HA fill:#e8f5e9,stroke:#2e7d32
+  style AI fill:#e8f5e9,stroke:#2e7d32
+  style DS fill:#cfe2ff,stroke:#0d6efd
+  style CFQ fill:#f3e5f5,stroke:#6a1b9a
+  style CFP fill:#f3e5f5,stroke:#6a1b9a
+  style BB fill:#fff3cd,stroke:#997404
 ----
 
-You will use this path to remediate the `wire-transfer-svc` (high risk, needs your approval) and the `benefits-mgmt-app` (low risk, auto-approved by the AI).
+You will use this path to remediate the `wire-transfer` application family — four services with different risk profiles and test outcomes — and the `benefits-mgmt-app`.
+
+The *EagleEye* plugin provides a unified dashboard for the remediation campaign. It is not part of OpenShift out of the box — think of it as a customer's custom OpenShift extension that brings the agentic SDLC together in one view. Everything EagleEye shows is driven by standard platform components (Tekton, Argo CD, GitLab, TPA, Snow), so the system works with or without it.
 
 === What They Share
 
-Both paths start with the same event (a remediated artifact arriving from Lightwell) and end the same way (a signed container deployed to production with an updated SBOM). Full automation adds orchestration, AI-powered risk assessment, and ITSM tracking on top of what the quick win path already provides.
+Both paths start with the same event (a remediated artifact arriving from Lightwell) and end the same way (a signed container deployed to production with an updated SBOM). Full automation adds blast-radius analysis across your application portfolio, AI-assisted remediation when behavior changes, cryptographic provenance gates, and ITSM tracking on top of what the quick win path already provides.
 
-NOTE: In this lab, deployment goes straight to production. Real-world customers typically add stages (test, staging, production), each with its own approval gate.
-
-Continue to xref:module-01-environment.adoc[Module 1: The Environment].
+NOTE: In this lab, each application progresses through QA and production environments. Promotion between environments is gated by Conforma policies that verify image signatures, SLSA provenance, and SBOM presence. How far an application auto-promotes depends on its risk class: low-risk applications with passing tests auto-merge and promote all the way to QA, but production always requires explicit approval. High-risk applications never auto-merge — a human reviews and merges the MR before anything moves forward. Regardless of risk class or any other factor, any application that fails its build or test cycle is always routed to a human for review.

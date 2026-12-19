@@ -85,11 +85,18 @@
     "webhooks",
     "workflow",
     "workflows",
-    "YAML"
+    "YAML",
+    "Conforma",
+    "conforma",
+    "RGCTL",
+    "rgctl"
   ],
   "ignoreWords": [
     "Freshservice",
     "Fulcio",
+    "gitea",
+    "renovatejobs",
+    "renovateprojects",
     "adoc",
     "xref",
     "Exploitability",
