@@ -131,7 +131,7 @@ spec:
                 mid-run waiting on a prompt only the web UI can satisfy, which
                 looks like a hang rather than a failure.
               */}}
-              value: {{ dict "model" (printf "litellm/%s" .Values.sdlc.llm.model) "permission" .Values.sdlc.opencodePermission "provider" (dict "litellm" (dict "npm" "@ai-sdk/openai-compatible" "name" "LiteLLM" "options" (dict "baseURL" .Values.sdlc.llm.baseUrl "apiKey" "{env:OPENAI_API_KEY}") "models" (dict .Values.sdlc.llm.model (dict "name" .Values.sdlc.llm.model)))) | toJson | quote }}
+              value: {{ dict "model" (printf "litellm/%s" .Values.sdlc.llm.model) "permission" .Values.sdlc.opencodePermission "provider" (dict "litellm" (dict "npm" "@ai-sdk/openai-compatible" "name" "MaaS" "options" (dict "baseURL" .Values.sdlc.llm.baseUrl "apiKey" "{env:OPENAI_API_KEY}") "models" (dict .Values.sdlc.llm.model (dict "name" .Values.sdlc.llm.model)))) | toJson | quote }}
             {{- end }}
           volumeMounts:
             - name: tmp-home
