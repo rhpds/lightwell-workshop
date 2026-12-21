@@ -299,9 +299,26 @@ def ensure_role_assignment(
 
 
 def ensure_service_account(
-    client: AoClient, project_id: str, name: str, description: str
+    client: AoClient,
+    project_id: str,
+    name: str,
+    description: str,
+    *,
+    secret_namespace: str,
+    secret_name: str,
 ) -> tuple[str, str, str]:
-    """Return (sa_id, client_id, client_secret). Secret may be empty if reused."""
+    """Return (sa_id, client_id, client_secret). Secret may be empty if reused.
+
+    AO only returns a client_secret at creation time, so an existing active
+    credential normally means "keep the Secret that is already there". The
+    exception is when that Secret is gone or stale: reusing the credential
+    leaves nothing to write, and the old code exited 1 -- a terminal failure
+    that wedged the tenant, because ao-bootstrap is sync-wave 3 with a
+    backoffLimit, so waves 4-5 never ran. Rotate instead: delete the
+    credential and create a new one so AO returns a fresh client_secret. The
+    old client_id is invalidated, which is safe here (the broken tenants'
+    tenant-integration has empty AO fields). A healthy Secret stays a no-op.
+    """
     accounts = list_all(client, "/api/v1/service_accounts")
     sa = next(
         (
@@ -337,9 +354,37 @@ def ensure_service_account(
     resources = (creds or {}).get("resources") or []
     active = next((c for c in resources if c.get("status") == "active"), None)
     if active and active.get("identifier"):
-        # Secret is only returned at create time — caller may keep existing K8s secret.
-        print(f"AO credential exists: {active['identifier']}")
-        return sa_id, active["identifier"], ""
+        if k8s_secret_matches(secret_namespace, secret_name, active["identifier"]):
+            # Secret is only returned at create time — keep the one already there.
+            print(f"AO credential exists: {active['identifier']}")
+            return sa_id, active["identifier"], ""
+
+        # Active credential but no usable Secret. Reusing it would hand the
+        # caller an empty client_secret and exit 1 in write_k8s_secret, which
+        # is what wedged tenants 9jz6d/d772z. Rotate so AO returns a secret;
+        # the old client_id is invalidated (nothing downstream holds it yet).
+        cred_id = active.get("id") or ""
+        if not cred_id:
+            print(
+                f"ERROR: active credential has no id, cannot rotate: {active}",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        print(
+            f"AO credential exists ({active['identifier']}) but secret "
+            f"{secret_namespace}/{secret_name} is missing or stale — rotating"
+        )
+        code, deleted = client.request(
+            "DELETE", f"/api/v1/service_accounts/{sa_id}/credentials/{cred_id}"
+        )
+        if code not in (200, 204):
+            print(
+                f"ERROR: delete credential {active['identifier']} for rotation "
+                f"failed: {code} {deleted}",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        print(f"AO credential deleted for rotation: {active['identifier']}")
 
     code, created = client.request(
         "POST",
@@ -1351,6 +1396,29 @@ def ensure_remediation_workflows(
     )
 
 
+def k8s_secret_matches(namespace: str, name: str, client_id: str) -> bool:
+    """True when the tenant Secret holds a client_secret for this client_id.
+
+    A missing Secret, an empty client_secret or a stale client_id all mean the
+    tenant cannot authenticate, so they all take the same route: rotate the AO
+    credential and write a fresh Secret.
+    """
+    try:
+        out = subprocess.check_output(
+            ["oc", "get", "secret", name, "-n", namespace, "-o", "json"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+        data = json.loads(out).get("data") or {}
+        import base64
+
+        existing_id = base64.b64decode(data.get("client_id", "")).decode()
+        return bool(existing_id == client_id and data.get("client_secret"))
+    except (subprocess.CalledProcessError, ValueError):
+        # oc: NotFound / Forbidden, or unparseable data — treat as unusable.
+        return False
+
+
 def write_k8s_secret(
     namespace: str,
     name: str,
@@ -1465,6 +1533,8 @@ def main() -> None:
         project_id,
         "lightwell-eda-bridge",
         f"EDA bridge for tenant {guid}",
+        secret_namespace=secret_ns,
+        secret_name=secret_name,
     )
     # project-user: SA can fire eda_trigger webhooks for this project.
     ensure_role_assignment(client, sa_id, "project-user", project_id)
