@@ -302,13 +302,18 @@ image::pipeline-run-renovate.png[Tekton pipeline building the remediated app,lin
 The `verify-dependency-signatures` task checks every dependency artifact before the build begins. It works in two ways depending on the source:
 
 * *Maven Central dependencies* — PGP `.asc` signatures are fetched from the Nexus proxy and verified against a set of trusted public keys stored in a `maven-trusted-pgp-keys` ConfigMap in your build namespace. This ConfigMap contains armored PGP public keys for major publishers like Jackson, Quarkus/Red Hat, Netty, Apache Commons, and others. Adding a new trusted publisher is a ConfigMap update — no image rebuild required.
-* *Lightwell `.rhlw` dependencies* — verified against Sigstore provenance bundles using cosign, checked against the PNC Provenance Signing Key from Red Hat. Cosign is downloaded from the cluster's Trusted Artifact Signer.
+* *Lightwell `.rhlw` dependencies* — verified against Sigstore provenance bundles (`.provenance.sigstore.json`) published alongside each remediated JAR. The verify task uses cosign (downloaded from the cluster's Trusted Artifact Signer) with Red Hat's *PNC Provenance Signing Key 1* (ECDSA P-256), stored in a `pnc-provenance-signing-key` ConfigMap in your build namespace. This key is a copy of the public key published at https://docs.redhat.com/en/documentation/lightwell_network/current/configure-verify_provenance_for_java_artifacts[Red Hat's Lightwell documentation^]. This is key-based verification, not keyless — it works in disconnected environments because the trust is anchored to a known Red Hat public key distributed via GitOps, not dependent on external Sigstore infrastructure.
 
 Each dependency is categorized: `integrity_and_identity` (signature valid and signing key is in the trust store), `integrity_only` (signature valid but key not in trust store), `missing` (no signature available), or `failed` (bad signature). The full report is then attached to the built container image as a signed OCI attestation by the `attest-dependency-report` task, making it discoverable and verifiable downstream.
 
-To view the trusted keys ConfigMap: in the OpenShift Console, navigate to *Workloads* → *ConfigMaps*, select the `build-{guid}` namespace from the dropdown, and find `maven-trusted-pgp-keys`. Click on it to see the armored PGP public keys that the pipeline uses.
+To view the trusted keys: in the OpenShift Console, navigate to *Workloads* → *ConfigMaps*, select the `build-{guid}` namespace from the dropdown. You will find two ConfigMaps:
 
-image::m2-trusted-pgp-keys-configmap.png["The maven-trusted-pgp-keys ConfigMap in the OpenShift Console showing trusted publisher keys",link=_images/m2-trusted-pgp-keys-configmap.png,window=_images]
+* `maven-trusted-pgp-keys` — PGP public keys for Maven Central publishers
+* `pnc-provenance-signing-key` — Red Hat's PNC Provenance Signing Key 1 for verifying Lightwell artifacts
+
+image::m2-trusted-pgp-keys-configmap.png["The trusted keys ConfigMaps in the OpenShift Console",link=_images/m2-trusted-pgp-keys-configmap.png,window=_images]
+
+NOTE: In this workshop, the pipeline only *reports* the result of signature verification — it does not fail the build. For example, some upstream artifacts on Maven Central do not have published public keys, and sometimes you have no choice if the upstream does not publish known good keys. In a production environment, you would want stricter controls to stop builds that fail verification. We will explore this in more depth in the next module.
 ====
 
 At this point, the application is remediated and the new container image is built, signed, and pushed to the registry. The pipeline commits the new image tag to the `acme-deployment` repository, which triggers the hydration and promotion flow — Argo CD deploys the patched application to QA automatically. Production promotion requires merging a separate promotion MR that only opens once the Conforma policy gate passes (image signature, SLSA provenance, SBOM). You will explore this promotion flow in depth in the next module, but let's get a sneak peek now.
