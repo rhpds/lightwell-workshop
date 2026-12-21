@@ -1,0 +1,99 @@
+---
+# The gate only makes sense while the seat is being built. AgnosticD plays
+# the workloads list in reverse on destroy and this role has no
+# tasks/destroy.yml, so main.yml runs again with ACTION=destroy. Polling
+# the Showroom readiness endpoint while the Showroom is being torn down can
+# never succeed: each attempt blocks on the uri timeout for up to 15
+# minutes, so the retry loop burns the entire job timeout and the destroy
+# is killed mid-play instead of failing with a message. Every task below is
+# skipped on destroy.
+- name: Compute the readiness gate URL
+  ansible.builtin.set_fact:
+    _readiness_gate_url: >-
+      {{ readiness_gate_scheme }}://showroom-{{ readiness_gate_showroom_namespace
+      }}.{{ readiness_gate_domain }}{{ readiness_gate_path }}
+    _readiness_gate_failure_regex: >-
+      {{ readiness_gate_failure_markers | map('regex_escape') | join('|') }}
+    _readiness_gate_success_regex: >-
+      {{ readiness_gate_success_marker | regex_escape }}
+  when: ACTION | default('provision') != 'destroy'
+
+- name: Fail fast when runtime automation is disabled
+  ansible.builtin.fail:
+    msg: >-
+      The readiness gate is enabled but the Showroom runner cannot serve
+      {{ _readiness_gate_url }}: ocp4_workload_showroom_runtime_automation_enable
+      is false in this catalog item. The /stream/qa/* endpoints only exist
+      with runtime automation enabled and a content repo carrying both
+      runtime-automation/ and qa-automation/. Either enable runtime
+      automation or set readiness_gate_enabled: false.
+  when:
+    - readiness_gate_enabled | bool
+    - ACTION | default('provision') != 'destroy'
+    - not (ocp4_workload_showroom_runtime_automation_enable | default(false) | bool)
+
+- name: Skip the readiness gate
+  ansible.builtin.debug:
+    msg: "readiness_gate_enabled is false; not gating provisioning."
+  when:
+    - not (readiness_gate_enabled | bool)
+    - ACTION | default('provision') != 'destroy'
+
+- name: Poll the Showroom readiness endpoint
+  ansible.builtin.uri:
+    url: "{{ _readiness_gate_url }}"
+    method: GET
+    status_code: [200]
+    validate_certs: false
+    timeout: 900
+    follow_redirects: none
+    return_content: true
+  register: _readiness_gate
+  changed_when: false
+  failed_when: false
+  # regex_search is a filter, not a test: it returns the match or None. The
+  # stream is only "ready" once the playbook has finished (recap present) and
+  # no failure marker appeared. Waiting for the recap matters: the endpoint
+  # returns 200 the moment streaming starts, so HTTP 200 alone proves nothing.
+  until: >-
+    _readiness_gate.status | default(0) == 200 and
+    (_readiness_gate.content | default('') | regex_search(_readiness_gate_success_regex)) is not none and
+    ((_readiness_gate.content | default('')) | regex_search(_readiness_gate_failure_regex)) is none
+  retries: "{{ readiness_gate_retries }}"
+  delay: "{{ readiness_gate_delay }}"
+  when:
+    - readiness_gate_enabled | bool
+    - ACTION | default('provision') != 'destroy'
+
+- name: Explain the readiness gate result
+  ansible.builtin.fail:
+    msg: >-
+      The Showroom at {{ _readiness_gate_url }} never reported ready
+      (last HTTP {{ _readiness_gate.status | default('unreachable') }}).
+      {% if _readiness_gate.status | default(0) == 404 %}
+      The Showroom runner does not serve {{ readiness_gate_path }}. Check that
+      ocp4_workload_showroom_runtime_automation_enable is true and that the
+      content repo carries both runtime-automation/ and qa-automation/.
+      {% else %}
+      Run the same check interactively with:
+        curl -skN {{ _readiness_gate_url }}
+      It runs qa-automation/healthcheck.yml from the content repo. A result
+      only counts when the run finished, i.e. the PLAY RECAP line carries
+      {{ readiness_gate_success_marker }}, and
+      {% for marker in readiness_gate_failure_markers %}{{ '' if loop.first else ' / ' }}{{ marker }}{% endfor %}
+      are absent. The last output was:
+        {{ _readiness_gate.content | default('(empty)') | truncate(2000) }}
+      {% endif %}
+  when:
+    - readiness_gate_enabled | bool
+    - ACTION | default('provision') != 'destroy'
+    - (_readiness_gate.status | default(0) != 200) or
+      ((_readiness_gate.content | default('') | regex_search(_readiness_gate_success_regex)) is none) or
+      (((_readiness_gate.content | default('')) | regex_search(_readiness_gate_failure_regex)) is not none)
+
+- name: Readiness gate passed
+  ansible.builtin.debug:
+    msg: "Showroom is ready: {{ _readiness_gate_url }}"
+  when:
+    - readiness_gate_enabled | bool
+    - ACTION | default('provision') != 'destroy'

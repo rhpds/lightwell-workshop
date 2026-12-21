@@ -1,0 +1,10 @@
+namespace: rhpds
+name: lightwell_workshop
+version: 1.0.0
+readme: README.md
+authors:
+  - Red Hat Demo Platform
+description: Ansible automation embedded in the Lightwell workshop repository
+dependencies: {}
+build_ignore:
+  - .git
