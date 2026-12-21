@@ -198,7 +198,36 @@ image::m3-qa-vs-prod-footer.png["Side by side comparison of QA (patched) and PRO
 ====
 To keep the exercise readable, the promotion details are below. Expand to read how it was done.
 
-The `build-push-to-main` pipeline commits the new image tag to `acme-deployment`'s `main` branch. A push webhook triggers the Argo Promoter hydration pipeline — "hydration" is the process of taking the deployment chart's template and rendering it into concrete, environment-specific manifests. In this workshop we have two environments (QA and PROD), but in a real deployment you could have as many as needed (dev, staging, pre-prod, etc.). The hydration pipeline renders per-app/per-environment branches: `environment/<app>/qa-next` and `environment/<app>/prod-next`. Argo Promoter watches these branches. QA has `autoMerge: true` in the PromotionStrategy, so the promoter merges `qa-next` into `qa` automatically and Argo CD deploys. Once QA reports healthy, the promoter proposes `prod-next` into `prod` as a merge request. PROD has `autoMerge: false` — a person must merge it. The Conforma check runs as a `proposedCommitStatus` on the PROD proposal: it uses `ec validate image` to verify the image's signature and SLSA provenance against the configured policy. Only when Conforma passes does the promotion MR become mergeable.
+*Step 1: Commit the new image tag*
+
+The `build-push-to-main` pipeline commits the new image tag to `acme-deployment`'s `main` branch.
+
+*Step 2: Hydration*
+
+A push webhook triggers the Argo Promoter *hydration pipeline*. "Hydration" is the process of taking the deployment chart's template and rendering it into concrete, environment-specific manifests. In this workshop we have two environments (QA and PROD), but in a real deployment you could have as many as needed (dev, staging, pre-prod, etc.).
+
+The hydration pipeline renders per-app/per-environment branches:
+
+* `environment/<app>/qa-next`
+* `environment/<app>/prod-next`
+
+*Step 3: QA promotion (automatic)*
+
+Argo Promoter watches these branches. QA has `autoMerge: true` in the PromotionStrategy, so the promoter merges `qa-next` into `qa` automatically and Argo CD deploys the application to QA.
+
+*Step 4: Conforma policy gate*
+
+Once QA reports healthy, the promoter proposes `prod-next` into `prod` as a merge request. Before this MR becomes mergeable, the Conforma check runs as a `proposedCommitStatus` on the PROD proposal. It uses `ec validate image` to verify:
+
+* The image's cryptographic signature (Tekton Chains / Sigstore)
+* SLSA provenance attestation
+* SBOM presence
+
+Only when Conforma passes does the promotion MR become mergeable.
+
+*Step 5: PROD promotion (manual)*
+
+PROD has `autoMerge: false` — a person must merge the promotion MR. This is the final human gate before the remediated application reaches production.
 ====
 
 After merging, after a few moments the *PROD* column changes from *waiting* to *patched*, and the campaign status should show *patched everywhere*.
