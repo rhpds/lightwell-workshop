@@ -62,7 +62,7 @@ A `renovate-runner` service account and its credentials are already provisioned 
 ----
 cat <<'EOF' | oc apply -f -
 apiVersion: renovate-operator.mogenius.com/v1alpha1
-kind: RenovateJob`
+kind: RenovateJob
 metadata:
   name: renovate-{guid}
   namespace: {user}-renovate
