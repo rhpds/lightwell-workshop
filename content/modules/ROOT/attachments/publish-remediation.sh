@@ -386,7 +386,7 @@ else
   # Carry the upstream licence into the remediated POM. A real Lightwell
   # rebuild keeps the original licence; a POM that declares none reads as
   # "the licence was removed" to anything comparing the two.
-  LICENSE_BLOCK=$(python3 -c "
+  UPSTREAM_POM_DATA=$(python3 -c "
 import re, ssl, sys, urllib.request
 base, group_path, artifact, version = sys.argv[1:5]
 ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
@@ -399,29 +399,53 @@ def pom_for(gpath, art, ver):
     except Exception:
         return None
 
-for _ in range(4):
-    pom = pom_for(group_path, artifact, version)
-    if pom is None:
-        break
-    m = re.search(r'<licenses>.*?</licenses>', pom, re.S)
+license_block = ''
+deps_block = ''
+pom = pom_for(group_path, artifact, version)
+
+if pom is not None:
+    # Extract non-test dependencies from the direct POM
+    m = re.search(r'<dependencies>(.*?)</dependencies>', pom, re.S)
     if m:
-        print('    ' + m.group(0).strip())
-        break
-    par = re.search(r'<parent>(.*?)</parent>', pom, re.S)
-    if not par:
-        break
-    def tag(name):
-        t = re.search(r'<%s>([^<]+)</%s>' % (name, name), par.group(1))
-        return t.group(1).strip() if t else None
-    g, a, v = tag('groupId'), tag('artifactId'), tag('version')
-    if not (g and a and v):
-        break
-    group_path, artifact, version = g.replace('.', '/'), a, v
+        deps_inner = m.group(1)
+        kept = []
+        for dep in re.finditer(r'<dependency>(.*?)</dependency>', deps_inner, re.S):
+            scope = re.search(r'<scope>([^<]+)</scope>', dep.group(1))
+            if scope and scope.group(1).strip() in ('test', 'provided', 'system'):
+                continue
+            kept.append('        <dependency>' + dep.group(1) + '</dependency>')
+        if kept:
+            deps_block = '    <dependencies>\n' + '\n'.join(kept) + '\n    </dependencies>'
+
+    # Walk parent chain for licenses
+    cur_pom = pom
+    for _ in range(4):
+        lm = re.search(r'<licenses>.*?</licenses>', cur_pom, re.S)
+        if lm:
+            license_block = '    ' + lm.group(0).strip()
+            break
+        par = re.search(r'<parent>(.*?)</parent>', cur_pom, re.S)
+        if not par:
+            break
+        def tag(name):
+            t = re.search(r'<%s>([^<]+)</%s>' % (name, name), par.group(1))
+            return t.group(1).strip() if t else None
+        g, a, v = tag('groupId'), tag('artifactId'), tag('version')
+        if not (g and a and v):
+            break
+        cur_pom = pom_for(g.replace('.', '/'), a, v) or ''
+
+print(license_block + '\n---POM_SEP---\n' + deps_block)
 " "https://${NEXUS_HOST}/repository/maven-public" "${GROUP_PATH}" "${ARTIFACT_ID}" "${BASE_VERSION}" 2>/dev/null || true)
+  LICENSE_BLOCK=$(printf '%s' "${UPSTREAM_POM_DATA}" | sed '/^---POM_SEP---$/,$d')
+  DEPS_BLOCK=$(printf '%s' "${UPSTREAM_POM_DATA}" | sed '1,/^---POM_SEP---$/d')
   if [ -n "${LICENSE_BLOCK}" ]; then
     echo "  Carrying upstream licence through"
   else
     echo "  WARN: no <licenses> found upstream for ${ARTIFACT_ID} ${BASE_VERSION}"
+  fi
+  if [ -n "${DEPS_BLOCK}" ]; then
+    echo "  Carrying upstream dependencies through"
   fi
 
   cat > "${POM_FILE}" <<POMEOF
@@ -436,6 +460,7 @@ for _ in range(4):
     <name>${DESCRIPTION}</name>
     <description>Lightwell-remediated build of ${ARTIFACT_ID} ${BASE_VERSION}</description>
 ${LICENSE_BLOCK}
+${DEPS_BLOCK}
 </project>
 POMEOF
   echo "  POM created"

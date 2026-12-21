@@ -103,7 +103,7 @@ image::m3-ocp-topology.png["The OpenShift Topology view for the user-app project
 In EagleEye, you will launch a remediation campaign for the `commons-text` CVE. This publishes the remediated artifact to your local Lightwell repository in Nexus and kicks off the intake pipeline.
 
 . In the OpenShift Console, navigate to *EagleEye* → *CVE Remediations*.
-. Find the `commons-text` remediation (CVE-2022-32889) in the list. Tick the checkbox on the left to select it.
+. Find the `commons-text` remediation (CVE-2022-42889) in the list. Tick the checkbox on the left to select it.
 . Scroll down to *Impacted Applications*. Only `benefits-mgmt-app` should appear in the list — this is the only application in your portfolio whose SBOM contains the affected `commons-text` dependency.
 . Tick the *Patch* checkbox at the far right of `benefits-mgmt-app` to include it in the remediation campaign.
 . Click *Patch selected apps*. A confirmation dialog appears showing the application, component, package, and the version change.
