@@ -25,7 +25,7 @@ data:
   GITLAB_WEB: {{ include "bootstrap-tenant.gitlabHost" . | quote }}
   GITLAB_GROUP: {{ include "bootstrap-tenant.gitlabGroup" . | quote }}
 {{- if .Values.sdlc.llm.model }}
-  OPENCODE_CONFIG_CONTENT: {{ dict "model" (printf "litellm/%s" .Values.sdlc.llm.model) "permission" .Values.sdlc.opencodePermission "provider" (dict "litellm" (dict "npm" "@ai-sdk/openai-compatible" "name" "LiteLLM" "options" (dict "baseURL" .Values.sdlc.llm.baseUrl "apiKey" "{env:OPENAI_API_KEY}") "models" (dict .Values.sdlc.llm.model (dict "name" .Values.sdlc.llm.model)))) | toJson | quote }}
+  OPENCODE_CONFIG_CONTENT: {{ dict "model" (printf "litellm/%s" .Values.sdlc.llm.model) "permission" .Values.sdlc.opencodePermission "provider" (dict "litellm" (dict "npm" "@ai-sdk/openai-compatible" "name" "MaaS" "options" (dict "baseURL" .Values.sdlc.llm.baseUrl "apiKey" "{env:OPENAI_API_KEY}") "models" (dict .Values.sdlc.llm.model (dict "name" .Values.sdlc.llm.model)))) | toJson | quote }}
 {{- end }}
 ---
 # Pipeline SA creates DevWorkspace CRs when CI fails again after adapt applied (ADR-072 / ADR-082).
