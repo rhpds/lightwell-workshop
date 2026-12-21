@@ -110,6 +110,8 @@ In EagleEye, you will launch a remediation campaign for the `commons-text` CVE. 
 +
 image::m3-eagleeye-patch-dialog.png["The Patch dialog showing benefits-mgmt-app with commons-text 1.9 to 1.10.0",link=_images/m3-eagleeye-patch-dialog.png,window=_images]
 +
+NOTE: The *Change* column in this dialog may show an upstream version (e.g. `1.9 → 1.10.0`) since no Lightwell remediation has been published yet at this point. Once you start the campaign, the Lightwell remediation is published and the version will update to show the `.rhlw` version. This is expected — no action needed.
+
 Leave the *Step by step* toggle turned off and click *Start remediation*.
 
 After clicking, EagleEye switches to the *Campaigns* tab showing the campaign progress. You can see `benefits-mgmt-app` with its status, the library being updated (`commons-text 1.9 → 1.9.rhlw-00001`), and the QA and PROD environment status.
@@ -247,6 +249,9 @@ The `org.json` library had an infinite recursion bug (CVE-2022-45688) that allow
 Three of the four `wire-transfer` apps are unaffected by this change. But `wire-transfer-svc` processes deeply nested SWIFT payment messages from a legacy partner integration, and its test suite validates parsing up to a depth of 600. That test will fail — the application is also vulnerable to CVE-2022-45688, but fixing it requires more than just bumping the `pom.xml` because the application legitimately needs to handle documents beyond the new 512 limit.
 
 . In the OpenShift Console, navigate to *EagleEye* → *CVE Remediations*.
++
+TIP: Notice that the `commons-text` CVE you remediated in Exercise 1 is no longer in the list — it is now considered *Fixed*. To see it again, select the *Fixed* filter at the top of the view.
+
 . Find and click the `org.json` / CVE-2022-45688 advisory.
 . Scroll down to *Impacted Applications*. EagleEye discovered these through TPA — by matching the CVE against the SBOMs of every application in your portfolio. All four `wire-transfer` services should be listed.
 +
@@ -260,7 +265,7 @@ NOTE: As in Exercise 1, this could also be done from the terminal with `publish-
 
 In the *Campaigns* tab, watch the org.json campaign progress. This time, four applications are being remediated simultaneously — each following its own path based on its risk class and test outcomes.
 
-While you wait, click the *Backport brief* link in the campaign header to read the backport brief for this remediation. Unlike the `commons-text` brief, this one is more interesting — it explains the nature of the Lightwell backport: the infinite recursion fix, the new depth limit, which methods were changed, and what calling applications should check. This is the same brief that the AI remediation agent will use later when it needs to fix `wire-transfer-svc`.
+After a minute or two, the backport brief will be generated. Click the *Backport brief* link in the campaign header to read it. Unlike the `commons-text` brief, this one is more interesting — it explains the nature of the Lightwell backport: the infinite recursion fix, the new depth limit, which methods were changed, and what calling applications should check. This is the same brief that the AI remediation agent will use later when it needs to fix `wire-transfer-svc`.
 
 image::m3-backport-brief-org-json.png["The backport brief for org.json showing the recursion depth limit change",link=_images/m3-backport-brief-org-json.png,window=_images]
 
@@ -416,6 +421,66 @@ Once the agent completes, EagleEye reflects the new state — the `wire-transfer
 
 image::m3-eagleeye-wts-waiting-merge.png["EagleEye showing wire-transfer-svc with checks passed, waiting for merge",link=_images/m3-eagleeye-wts-waiting-merge.png,window=_images]
 
+==== Optional: Take Over in Dev Spaces
+
+NOTE: This section is optional. If the agent successfully fixed the code and the merge request is ready, skip ahead to <<merge-and-deploy>>. If the agent failed, or if you have time and want to explore the human handoff workflow, expand the section below.
+
+.Expand to take over in Dev Spaces
+[%collapsible]
+====
+AI agents are powerful but not infallible. There are several reasons the agent might fail to produce a working fix:
+
+* *LLM rate limiting* — the model provider may throttle requests during high-demand periods, causing the agent to time out mid-analysis
+* *API failures* — transient network issues or service outages between the agent and GitLab, TPA, or the LLM endpoint
+* *Hallucinations* — the LLM may generate code that looks plausible but does not compile or does not actually address the test failure
+* *Complexity beyond the plan* — some remediations require domain-specific knowledge or architectural changes that the remIQ plan and backport brief do not fully capture
+* *Sandbox restrictions* — the agent may need access to a resource that the OpenShell policy does not allow, and the fix cannot proceed without it
+
+This is by design — the agent is a tool that accelerates remediation, not a replacement for engineering judgment. When it cannot solve the problem, the platform hands off to a human with full context.
+
+Dev Spaces is the handoff point between the agent and a human. You can use it to take over for the agent, make additional changes or improvements, or recover from a failed agent run. In a real environment, this is where a developer would investigate the failure, understand the root cause, and implement the fix with OpenCode as an assistant.
+
+For this workshop, we have prepared a `solution` branch that contains a previously built solution, so that you can continue the workshop without spending time on a full investigation.
+
+. In the merge request, click the *Dev Spaces* link. This opens a pre-configured cloud IDE with the merge request branch already checked out. You may be prompted to log in to OpenShift — click *Log in with OpenShift* and then *Allow selected permissions*.
++
+image::m3-devspaces-open.png["Opening Dev Spaces from the merge request link",link=_images/m3-devspaces-open.png,window=_images]
+
+. When Dev Spaces loads, you will see a *Do you trust the authors?* dialog. Click *Continue*.
++
+image::m3-devspaces-trust-authors.png["Dev Spaces trust authors dialog",link=_images/m3-devspaces-trust-authors.png,window=_images]
+
+. You may be prompted to log in to GitLab to establish OAuth credentials for Git operations. Click *Authorize OpenShift Dev Spaces* to authorize.
+
+. Wait for the IDE to fully load. In the status bar at the bottom, you will see *Restricted Mode*. Click on it and then click *Trust* to enable full functionality.
++
+image::m3-devspaces-restricted-mode.png["Clicking Restricted Mode in the status bar and clicking Trust",link=_images/m3-devspaces-restricted-mode.png,window=_images]
+
+. A popup will ask to allow init processes to run — click *Allow*. This enables OpenCode to load as your AI coding assistant. Close the Trust dialog.
++
+image::m3-devspaces-allow-init.png["Allowing init processes to run in Dev Spaces",link=_images/m3-devspaces-allow-init.png,window=_images]
+
+. The IDE opens on the same branch the agent was using — you will see at least the `pom.xml` version bump from Renovate and possibly other code changes the agent attempted. You are picking up exactly where the agent left off.
++
+image::m3-devspaces-branch-loaded.png["Dev Spaces IDE showing the agent's branch with existing changes",link=_images/m3-devspaces-branch-loaded.png,window=_images]
+
+. Once OpenCode is ready in the terminal, instruct the agent with the following (copy and paste it):
++
+[source,text,subs=attributes+]
+----
+The org.json remediation capped recursion depth at 512, but this app needs to handle SWIFT messages up to depth 600. The solution branch has a working fix. Cherry-pick the relevant source changes from the solution branch onto this branch, then run mvn verify to confirm all tests pass. Do not modify pom.xml. Use the Maven mirror at http://nexus.lightwell-nexus-{guid}.svc:8081/repository/maven-public in your .m2/settings.xml.
+----
++
+image::m3-devspaces-opencode-fix.png["OpenCode applying the fix from the solution branch",link=_images/m3-devspaces-opencode-fix.png,window=_images]
+
+. After the tests pass, the cherry-picked changes are already committed. Click the *Sync Changes* button in the *Source Control* panel (the branch icon in the left sidebar) to push the commit to the remote branch. If you made additional changes beyond the cherry-pick, stage and commit them first, then sync.
++
+image::m3-devspaces-sync-changes.png["Syncing changes from Dev Spaces to push the fix",link=_images/m3-devspaces-sync-changes.png,window=_images]
+
+The push triggers a new `<app>-pr-check` run on the merge request. Once it passes, return to GitLab and merge as normal.
+====
+
+[[merge-and-deploy]]
 ==== Merge and Deploy
 
 . In EagleEye, click the *Merge (waiting)* link in the `wire-transfer-svc` row to open the merge request in GitLab.
