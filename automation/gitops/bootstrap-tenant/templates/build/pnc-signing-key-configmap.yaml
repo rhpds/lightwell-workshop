@@ -1,0 +1,12 @@
+{{- if .Values.build.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pnc-provenance-signing-key
+  namespace: build-{{ .Values.guid }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+data:
+  pnc-provenance-signing-key-1.pub: |
+{{ .Files.Get "files/pnc-provenance-signing-key-1.pub" | indent 4 }}
+{{- end }}
