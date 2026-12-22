@@ -227,8 +227,8 @@ openshell:
 # are built on the cluster from repoURL at targetRevision (a tag or commit: a new one rebuilds).
 eagleeye:
   enabled: true
-  repoURL: https://github.com/openshiftkraft/eagleeye.git
-  targetRevision: 6b42a8b7e54908acbc79ce7b52bc925eb17e72f5
+  repoURL: https://github.com/redhat-tssc-tmm/eagleeye.git
+  targetRevision: (feat)/add-attestation-view
   operatorInterval: 15s
   # shows the agent's OpenShell sandboxes and QA/PROD by GitOps Promoter when openshell.enabled and
   # gitopsPromoter.enabled are on
