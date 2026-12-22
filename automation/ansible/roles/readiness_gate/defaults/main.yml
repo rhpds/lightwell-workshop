@@ -1,0 +1,43 @@
+---
+# Provisioning readiness gate for Showroom-based catalog items.
+#
+# Calls the Showroom runner's readiness endpoint and fails the provisioning
+# run when the seat is not usable. The endpoint runs
+# qa-automation/healthcheck.yml from the Showroom content repo — the same
+# playbook behind the Nookbag "Healthcheck" button — so the human view and
+# the gate cannot diverge.
+#
+# The Showroom it gates must run with
+# ocp4_workload_showroom_runtime_automation_enable: true (the runner only
+# serves /stream/qa/* with runtime automation enabled) and a content repo
+# that carries both runtime-automation/ and qa-automation/.
+readiness_gate_enabled: true
+readiness_gate_showroom_namespace: "{{ ocp4_workload_showroom_namespace }}"
+# Mirrors the ocp4_workload_showroom role's domain fallback chain.
+readiness_gate_domain: >-
+  {{ openshift_cluster_ingress_domain
+     | default(sandbox_openshift_ingress_domain, true)
+     | default(sandbox_openshift_apps_domain, true)
+     | default(showroom_openshift_apps_domain, true)
+     | default('', true) }}
+readiness_gate_path: /stream/qa/healthcheck
+readiness_gate_scheme: https
+# Post-Showroom work (GitOps seeding, ingestion, model availability) can take
+# a while after the Showroom is up; give it room but fail.
+readiness_gate_retries: 60
+readiness_gate_delay: 30
+# The runner ends a successful stream with "✓ Completed successfully!" and a
+# failing one with "✗ Failed (exit code N)"; Ansible prints a PLAY RECAP
+# before either. The gate requires the recap's failed=0: a stream that ends
+# early (crash, killed container, still running) never produces it, so the
+# gate fails closed instead of passing on silence.
+readiness_gate_success_marker: "failed=0"
+# Markers that mean the healthcheck ran and reported a failure. These are
+# plain substrings (regex-escaped before use), so no character classes.
+# NOTE: "FAILED - RETRYING" is deliberately absent — a task that retries and
+# then succeeds prints it too, so it is not evidence of failure on its own.
+readiness_gate_failure_markers:
+  - "FAILED!"
+  - '"failed": true'
+  - "Failed (exit code"
+  - "failed=1"
