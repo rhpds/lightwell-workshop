@@ -64,8 +64,6 @@
         url: "https://server-tpa-{{ tenant_guid }}.{{ domain }}"
       - name: ServiceNow
         url: "https://snow-mock-snow-{{ tenant_guid }}.{{ domain }}"
-      - name: Orchestrator
-        url: "https://ao.{{ domain }}"
       - name: OpenShift console
         url: "https://console-openshift-console.{{ domain }}"
     # The RenovateJob inline config from module-02-renovate.adoc. Built as a
