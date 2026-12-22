@@ -96,7 +96,7 @@
     d = json.load(sys.stdin)
     r = d.get("result", d)
     items = r if isinstance(r, list) else r.get("incidents", [])
-    lw = [i for i in items if (i.get("created_by") or "") == "Lightwell AO"]
+    lw = [i for i in items if (i.get("caller_id") or "") == "lightwell-intake"]
     print("COUNT", len(lw))
     for i in lw:
         text = (i.get("short_description") or "") + " " + (i.get("description") or "")
@@ -111,8 +111,8 @@
       - m3_snow.stdout is search('COUNT [1-9]')
       - "'[unknown]' not in m3_snow.stdout"
     fail_msg: >-
-      No Lightwell AO incident was raised, or its description says [unknown]
-      — the CVE did not reach ServiceNow.
+      No lightwell-intake incident was raised, or its description says
+      [unknown] — the CVE did not reach ServiceNow.
     quiet: true
 
 - name: "M3 | Refresh the TPA token"

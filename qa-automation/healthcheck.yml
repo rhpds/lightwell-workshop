@@ -64,6 +64,14 @@
         url: "https://snow-mock-snow-{{ tenant_guid }}.{{ domain }}"
       - name: OpenShift console
         url: "https://console-openshift-console.{{ domain }}"
+      # bootstrap-tenant/templates/attestation-viewer/deployment.yaml
+      # (Route host attestation-viewer-{{ guid }}.{{ domain }})
+      - name: Attestation viewer
+        url: "https://attestation-viewer-{{ tenant_guid }}.{{ domain }}"
+      # bootstrap-tenant/templates/sdlc/opencode.yaml (Route `opencode-ui` in
+      # sdlc-{{ guid }}; host is OpenShift-assigned name-namespace form).
+      - name: OpenCode UI
+        url: "https://opencode-ui-sdlc-{{ tenant_guid }}.{{ domain }}"
   tasks:
     - name: Showroom content repository is checked out
       ansible.builtin.stat:
@@ -206,4 +214,207 @@
         fail_msg: >-
           lightwell-remediated is missing from Nexus; Module 2 cannot see a
           published remediation.
+        quiet: true
+
+    # ------------------------------------------------------------------
+    # Tekton remediation control plane. Pipeline names and the
+    # build-{{ tenant_guid }} namespace come from
+    # automation/gitops/bootstrap-tenant/templates/intake/intake.yaml
+    # (Pipeline `lightwell-intake`) and
+    # templates/build/adapt-plan-pipeline.yaml (Pipeline `adapt-plan`).
+    - name: Tekton intake and adapt-plan pipelines exist
+      kubernetes.core.k8s_info:
+        api_version: tekton.dev/v1
+        kind: Pipeline
+        namespace: "build-{{ tenant_guid }}"
+        name: "{{ item }}"
+      register: tekton_pipeline
+      changed_when: false
+      until: (tekton_pipeline.resources | default([]) | length > 0)
+      retries: 6
+      delay: 10
+      loop:
+        - lightwell-intake
+        - adapt-plan
+
+    # EventListener sinks. Hosts come from
+    # templates/intake/intake.yaml (Route `lightwell-intake`, host
+    # lightwell-intake-{{ guid }}.{{ domain }}) and
+    # templates/build/adapt-plan-issue-listener.yaml (Route
+    # `adapt-plan-issue-note`, host adapt-plan-note-{{ guid }}.{{ domain }}).
+    # The sink answers a GET with an error status, but any of these codes
+    # still proves the Route resolves and a backend pod is serving it;
+    # 502/503 (Route admitted, no pod) fails.
+    - name: EventListener routes have a live backend
+      ansible.builtin.uri:
+        url: "{{ item }}"
+        method: GET
+        status_code: [200, 301, 302, 303, 307, 400, 401, 403, 404, 405]
+        follow_redirects: none
+        validate_certs: false
+        timeout: 15
+      register: el_route
+      changed_when: false
+      failed_when: el_route.status not in [200, 301, 302, 303, 307, 400, 401, 403, 404, 405]
+      loop:
+        - "https://lightwell-intake-{{ tenant_guid }}.{{ domain }}"
+        - "https://adapt-plan-note-{{ tenant_guid }}.{{ domain }}"
+
+    # ------------------------------------------------------------------
+    # Dev Spaces (second-failure escalation from adapt-plan). CheCluster
+    # name/namespace come from automation/gitops/bootstrap-infra/
+    # templates/devspaces.yaml + values.yaml (cheCluster: name `devspaces`,
+    # namespace openshift-devspaces). The operator creates its own Route
+    # (`devspaces` in openshift-devspaces), so probe the Route object
+    # instead of guessing the host.
+    - name: Dev Spaces CheCluster is Available
+      kubernetes.core.k8s_info:
+        api_version: org.eclipse.che/v2
+        kind: CheCluster
+        namespace: openshift-devspaces
+        name: devspaces
+      register: checluster
+      changed_when: false
+      until: >-
+        (checluster.resources | default([]) | length > 0)
+        and (checluster.resources[0].status.chePhase | default('')) == 'Available'
+      retries: 6
+      delay: 10
+
+    - name: Dev Spaces route is admitted
+      kubernetes.core.k8s_info:
+        api_version: route.openshift.io/v1
+        kind: Route
+        namespace: openshift-devspaces
+        name: devspaces
+      register: devspaces_route
+      changed_when: false
+      failed_when: >-
+        (devspaces_route.resources | default([]) | length == 0)
+        or (devspaces_route.resources[0].status.ingress | default([])
+            | selectattr('conditions', 'defined')
+            | map(attribute='conditions') | flatten
+            | selectattr('type', 'equalto', 'Admitted')
+            | selectattr('status', 'equalto', 'True') | list | length == 0)
+
+    # ------------------------------------------------------------------
+    # Agent Sandbox. The Sandbox CR name/namespace come from
+    # automation/gitops/bootstrap-tenant/templates/sdlc/opencode.yaml
+    # (Sandbox `opencode` in sdlc-{{ tenant_guid }}, CRD group
+    # agents.x-k8s.io/v1beta1). The Ready condition type is set by the
+    # upstream Agent Sandbox operator (installed by
+    # automation/gitops/cluster/agent-sandbox).
+    - name: OpenCode Sandbox exists and is Ready
+      kubernetes.core.k8s_info:
+        api_version: agents.x-k8s.io/v1beta1
+        kind: Sandbox
+        namespace: "sdlc-{{ tenant_guid }}"
+        name: opencode
+      register: sandbox
+      changed_when: false
+      until: >-
+        (sandbox.resources | default([]) | length > 0)
+        and (sandbox.resources[0].status.conditions | default([])
+             | selectattr('type', 'equalto', 'Ready')
+             | selectattr('status', 'equalto', 'True') | list | length > 0)
+      retries: 6
+      delay: 10
+
+    # ------------------------------------------------------------------
+    # Acme app-of-apps. With apps.promotion off the tenant chart creates
+    # Application `acme-apps-{{ tenant_guid }}`
+    # (templates/apps/application.yaml); with it on (the chart default,
+    # templates/apps/promotion.yaml) it creates `<app>-qa-<guid>` and
+    # `<app>-prod-<guid>` per app. All live in openshift-gitops under
+    # project `acme-{{ tenant_guid }}`, so check that project rather than
+    # guessing which mode the tenant was deployed in.
+    - name: List Argo CD Applications in the Acme project
+      kubernetes.core.k8s_info:
+        api_version: argoproj.io/v1alpha1
+        kind: Application
+        namespace: openshift-gitops
+      register: acme_apps_all
+      changed_when: false
+
+    - name: Every Acme Application exists and is Healthy
+      ansible.builtin.assert:
+        that:
+          - acme_apps | length > 0
+          - acme_apps | map(attribute='status.health.status') | select('equalto', 'Healthy') | list | length == acme_apps | length
+        fail_msg: >-
+          No Argo CD Application in project acme-{{ tenant_guid }} is
+          Healthy; Module 4's PROD environment cannot be serving.
+        quiet: true
+      vars:
+        acme_apps: >-
+          {{ acme_apps_all.resources | default([])
+             | selectattr('spec.project', 'equalto', 'acme-' ~ tenant_guid)
+             | list }}
+
+    # ------------------------------------------------------------------
+    # TPA datasets — the read-only half of the Module 3 check
+    # (tasks/module-03.yml). Token minted with the tpa-cli client
+    # credential from Secret tpa-oidc-client-secret in namespace keycloak
+    # (same source as tasks/bootstrap.yml).
+    - name: Read the TPA client secret
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        namespace: keycloak
+        name: tpa-oidc-client-secret
+      register: tpa_secret
+      changed_when: false
+      no_log: true
+
+    - name: Mint a TPA API token
+      ansible.builtin.uri:
+        url: "https://sso.{{ domain }}/realms/sso/protocol/openid-connect/token"
+        method: POST
+        body_format: form-urlencoded
+        body:
+          grant_type: client_credentials
+          client_id: tpa-cli
+          client_secret: "{{ tpa_secret.resources[0].data['client-secret'] | b64decode }}"
+        status_code: [200]
+        validate_certs: false
+        timeout: 40
+      register: tpa_token_response
+      changed_when: false
+      no_log: true
+
+    - name: TPA has both advisory datasets ingested
+      ansible.builtin.uri:
+        url: "https://server-tpa-{{ tenant_guid }}.{{ domain }}/api/v3/advisory?limit=1000"
+        headers:
+          Authorization: "Bearer {{ tpa_token_response.json.access_token }}"
+        status_code: [200]
+        validate_certs: false
+        timeout: 90
+      register: hc_advisories
+      changed_when: false
+      # Retry: dataset ingestion lags provisioning by several minutes.
+      until: >-
+        (((hc_advisories.json | default({}, true)).get('items') or [])
+         | map(attribute='labels.importer', default='')
+         | select('equalto', 'CVElist-v5') | list | length > 0)
+        and (((hc_advisories.json | default({}, true)).get('items') or [])
+         | map(attribute='labels.importer', default='')
+         | select('equalto', 'GHSA-OSV') | list | length > 0)
+      retries: 6
+      delay: 10
+
+    - name: Both advisory datasets are present
+      ansible.builtin.assert:
+        that:
+          - >-
+            ((hc_advisories.json | default({}, true)).get('items') or [])
+            | map(attribute='labels.importer', default='')
+            | select('equalto', 'CVElist-v5') | list | length > 0
+          - >-
+            ((hc_advisories.json | default({}, true)).get('items') or [])
+            | map(attribute='labels.importer', default='')
+            | select('equalto', 'GHSA-OSV') | list | length > 0
+        fail_msg: >-
+          TPA is missing the CVElist-v5 or GHSA-OSV dataset; the agent's
+          Summary will render no CVE.
         quiet: true
