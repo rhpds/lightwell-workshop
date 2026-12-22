@@ -228,7 +228,7 @@ openshell:
 eagleeye:
   enabled: true
   repoURL: https://github.com/redhat-tssc-tmm/eagleeye.git
-  targetRevision: (feat)/add-attestation-view
+  targetRevision: feat/add-attestation-view
   operatorInterval: 15s
   # shows the agent's OpenShell sandboxes and QA/PROD by GitOps Promoter when openshell.enabled and
   # gitopsPromoter.enabled are on
