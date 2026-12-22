@@ -497,7 +497,7 @@ image::m3-devspaces-branch-loaded.png["Dev Spaces IDE showing the agent's branch
 +
 [source,text,subs=attributes+]
 ----
-The org.json remediation capped recursion depth at 512, but this app needs to handle SWIFT messages up to depth 600. The solution branch has a working fix. Cherry-pick the relevant source changes from the solution branch onto this branch, then run mvn verify to confirm all tests pass. Do not modify pom.xml. Use the Maven mirror at http://nexus.lightwell-nexus-{guid}.svc:8081/repository/maven-public in your .m2/settings.xml.
+The org.json remediation capped recursion depth at 512, but this app needs to handle SWIFT messages up to depth 600. The solution branch has a working fix. Cherry-pick the relevant source changes from the solution branch onto this branch, then run mvn verify to confirm all tests pass. Do not modify pom.xml.
 ----
 +
 image::m3-devspaces-opencode-fix.png["OpenCode applying the fix from the solution branch",link=_images/m3-devspaces-opencode-fix.png,window=_images]
