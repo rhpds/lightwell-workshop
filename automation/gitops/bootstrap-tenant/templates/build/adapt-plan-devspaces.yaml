@@ -24,6 +24,10 @@ data:
   GUID: {{ .Values.guid | quote }}
   GITLAB_WEB: {{ include "bootstrap-tenant.gitlabHost" . | quote }}
   GITLAB_GROUP: {{ include "bootstrap-tenant.gitlabGroup" . | quote }}
+  # In-cluster Nexus, same value the adapt-plan sandbox gets. The Service URL
+  # rather than the Route: workspaces are in-cluster and this avoids the
+  # ingress round trip and its TLS.
+  MAVEN_MIRROR_URL: {{ printf "http://nexus.%s.svc:8081/repository/maven-public" (include "bootstrap-tenant.nexusNamespace" .) | quote }}
 {{- if .Values.sdlc.llm.model }}
   OPENCODE_CONFIG_CONTENT: {{ dict "model" (printf "litellm/%s" .Values.sdlc.llm.model) "permission" .Values.sdlc.opencodePermission "provider" (dict "litellm" (dict "npm" "@ai-sdk/openai-compatible" "name" "MaaS" "options" (dict "baseURL" .Values.sdlc.llm.baseUrl "apiKey" "{env:OPENAI_API_KEY}") "models" (dict .Values.sdlc.llm.model (dict "name" .Values.sdlc.llm.model)))) | toJson | quote }}
 {{- end }}
@@ -189,6 +193,8 @@ spec:
               value: build-{{ .Values.guid }}
             - name: GITLAB_WEB
               value: {{ include "bootstrap-tenant.gitlabHost" . | quote }}
+            - name: MAVEN_MIRROR_URL
+              value: {{ printf "http://nexus.%s.svc:8081/repository/maven-public" (include "bootstrap-tenant.nexusNamespace" .) | quote }}
           command: ["/bin/bash", "-c"]
           args:
             - |
@@ -232,6 +238,63 @@ spec:
                   che.eclipse.org/mount-as=env \
                   controller.devfile.io/mount-as=env --overwrite
                 echo "mirrored OPENCODE_CONFIG_CONTENT into ${DS_NS}"
+              fi
+              # ---------- Maven settings.xml, pre-wired to the tenant Nexus ----------
+              #
+              # So neither the student nor the agent has to be told the mirror
+              # URL. Module 3 used to carry that instruction in the prompt the
+              # student pastes; this removes the need for it.
+              #
+              # WHY A SUBPATH MOUNT AND NOT mount-as=file. `file` mounts the
+              # ConfigMap as a VOLUME AT the mount path, which would shadow the
+              # whole of ~/.m2 -- including ~/.m2/repository, which Maven must
+              # be able to write. `subpath` mounts each key individually, so
+              # only settings.xml appears and the rest of the directory stays
+              # on the persistent home volume. Getting this wrong gives a
+              # read-only .m2 and every build fails on the local repository,
+              # not on the mirror.
+              #
+              # WHY NO <localRepository> OVERRIDE, unlike the sandbox's
+              # settings.xml which points it at /tmp. CheCluster has
+              # devEnvironments.persistUserHome.enabled=true, so /home/user is
+              # already a PVC (verified: mounted from claim-devworkspace,
+              # subPath <workspace-id>/persistent-home). The Maven default of
+              # ~/.m2/repository therefore already persists across workspace
+              # restarts, which is the whole point -- pointing it at /tmp would
+              # throw that away and re-download on every start.
+              #
+              # Note the persistence is per WORKSPACE, not per user: a brand
+              # new workspace gets a new subPath and so a cold repository.
+              if [ -n "${MAVEN_MIRROR_URL:-}" ]; then
+                cat > /tmp/settings.xml <<EOF
+              <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
+                        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                        xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
+                <mirrors>
+                  <mirror>
+                    <id>lightwell-nexus</id>
+                    <name>Tenant Nexus maven-public</name>
+                    <url>${MAVEN_MIRROR_URL}</url>
+                    <mirrorOf>*</mirrorOf>
+                  </mirror>
+                </mirrors>
+              </settings>
+              EOF
+                oc create configmap maven-settings -n "${DS_NS}" \
+                  --from-file=settings.xml=/tmp/settings.xml \
+                  --dry-run=client -o yaml | oc apply -f -
+                oc label configmap maven-settings -n "${DS_NS}" \
+                  app.kubernetes.io/part-of=che.eclipse.org \
+                  app.kubernetes.io/component=workspace-config \
+                  controller.devfile.io/mount-to-devworkspace=true \
+                  controller.devfile.io/watch-configmap=true --overwrite
+                oc annotate configmap maven-settings -n "${DS_NS}" \
+                  controller.devfile.io/mount-path=/home/user/.m2 \
+                  controller.devfile.io/mount-as=subpath --overwrite
+                rm -f /tmp/settings.xml
+                echo "maven-settings -> ${DS_NS}/.m2/settings.xml (mirror ${MAVEN_MIRROR_URL})"
+              else
+                echo "WARN: no MAVEN_MIRROR_URL; workspaces will use Maven Central" >&2
               fi
               if oc get secret gitlab-pac-token -n "${BUILD_NS}" >/dev/null 2>&1; then
                 TOKEN=$(oc get secret gitlab-pac-token -n "${BUILD_NS}" -o jsonpath='{.data.token}' | base64 -d)
