@@ -408,6 +408,42 @@ The agent runs in OpenShell — a secure, sandboxed execution environment on Ope
 
 The agent reads the remIQ plan, analyzes the failing test, and begins working on a fix. It may only modify `src/main/` and `src/test/` — a `pom.xml` change is refused and the task fails.
 
+.How are credentials kept isolated from the agent?
+[%collapsible]
+====
+The agent needs to interact with GitLab, the LLM, and TPA — but it never sees the actual credentials. OpenShell uses *provider profiles* that define which endpoints the agent can reach and how credentials are injected. The credential values are stored in the OpenShell gateway — a supervisor sidecar that acts as a network proxy inside the pod. The sandbox itself contains no secrets.
+
+You can verify this: if you were to inspect the environment variables inside the running sandbox, you would find `GITLAB_URL` and `GITLAB_USERNAME` but no `GITLAB_PAT` or `GITLAB_TOKEN`. You would find `TPA_URL` and `TPA_CLIENT_ID` but no `TPA_CLIENT_SECRET`. And `OPENAI_API_KEY` is not set at all — the OpenCode config references `{env:OPENAI_API_KEY}` as a placeholder, but the variable does not exist.
+
+Here is how each credential is injected at the network boundary:
+
+* *GitLab* — when the agent makes an HTTP request to GitLab, the OpenShell gateway intercepts the request and injects the real `PRIVATE-TOKEN` header before forwarding it. For `git clone` over HTTPS, the gateway rewrites the Basic auth credentials on the fly. The agent's code never constructs or sees the token.
+* *LLM endpoint* — when the agent calls the model endpoint (e.g. `\https://maas.../v1/chat/completions`), the gateway matches the destination to the LLM provider profile, sees `auth_style: bearer`, and adds `Authorization: Bearer <real-key>` to the request. The agent sends the request unauthenticated; it arrives at the LLM authenticated.
+* *TPA* — when the agent exchanges an OIDC token with Keycloak, the gateway rewrites the `client_secret` in the request body before it leaves the sandbox. The agent's token exchange request reaches Keycloak with real credentials without the agent ever holding them.
+
+Here is an example provider profile for the LLM endpoint (from `profile-llm.yaml`):
+
+[source,yaml]
+----
+id: lightwell-llm
+credentials:
+  - name: api_key
+    env_vars: [OPENAI_API_KEY]
+    auth_style: bearer
+    header_name: authorization
+endpoints:
+  - host: maas-rhdp.apps.maas.redhatworkshops.io
+    port: 443
+    path: /v1/**
+----
+
+The `env_vars` field tells the gateway where the real credential value is stored in its own credential store — not what gets set in the sandbox. The `auth_style: bearer` tells the gateway to inject it as an `Authorization: Bearer` header on matching requests.
+
+*How to prove it:* while the agent is running, you can exec into the sandbox pod and inspect its environment. For example: `oc exec -n <openshell-namespace> <sandbox-pod> -- env | grep -i KEY`. You will find no `OPENAI_API_KEY`, no `GITLAB_PAT`, no `TPA_CLIENT_SECRET`. Only URLs and usernames are present — the credentials are held exclusively by the gateway sidecar.
+
+The result: the agent's code, logs, and traces contain no real secrets. Even if the agent were compromised or tried to exfiltrate credentials, there are none to find — they exist only in the gateway, outside the sandbox.
+====
+
 You can follow the agent's work in two ways from EagleEye:
 
 * Click the *Live* link in the `wire-transfer-svc` progress boxes to watch the agent's log in real time as it works through the fix
@@ -430,6 +466,8 @@ image::m3-openshell-blocked-request.png["OpenShell showing a blocked network req
 image::m3-openshell-approve-rule.png["Approving the network rule in OpenShell",link=_images/m3-openshell-approve-rule.png,window=_images]
 
 This is the security model in action: the agent runs with the minimum necessary access, and a human decides whether to grant additional permissions. Once approved, the agent continues its work and pushes the fix to the same merge request.
+
+NOTE: A blocked network request does not kill the sandbox or stop the agent. The agent continues working — not every blocked call is fatal. For example, `npmjs.org` is used by OpenCode to look up packages at startup, and the agent proceeds without them. Similarly, the agent may encounter test failures while trying different remediation approaches, which are expected as part of the fix cycle. The policy violation is logged for auditing, and the blocked endpoint is proposed as a rule you can approve for this or future runs. OpenShell's enforcement mode (`enforce`) blocks and logs the traffic; an `audit` mode is also available that only logs without blocking, useful during initial policy development.
 
 ==== View the Agent Trace
 
