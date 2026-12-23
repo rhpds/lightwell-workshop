@@ -27,6 +27,8 @@ spec:
           enabled: {{ .Values.openshell.enabled }}
         promotion:
           enabled: {{ .Values.gitopsPromoter.enabled }}
+        attestationViewer:
+          enabled: {{ .Values.attestationViewer.enabled }}
         cliImage: {{ .Values.cliImage }}
 {{ include "app-of-apps.syncPolicy" . | indent 2 }}
 {{- end }}

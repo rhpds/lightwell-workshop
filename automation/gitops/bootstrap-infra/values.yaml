@@ -223,12 +223,18 @@ openshell:
     chart: console
     version: 0.1.6
 
+# The tenants' attestation viewers (bootstrap-tenant attestationViewer.enabled, on by default there):
+# EagleEye's SLSA Attestations page and a signed image's link to its attestations, for each tenant
+# whose viewer is deployed (its Route in attestation-viewer-<guid>). Off: EagleEye shows none.
+attestationViewer:
+  enabled: true
+
 # EagleEye (github.com/openshiftkraft/eagleeye): CVE remediation views in the console. Its images
 # are built on the cluster from repoURL at targetRevision (a tag or commit: a new one rebuilds).
 eagleeye:
   enabled: true
   repoURL: https://github.com/openshiftkraft/eagleeye.git
-  targetRevision: 6b42a8b7e54908acbc79ce7b52bc925eb17e72f5
+  targetRevision: 27501598d492309b344c85925892e80a0d2a7908
   operatorInterval: 15s
   # shows the agent's OpenShell sandboxes and QA/PROD by GitOps Promoter when openshell.enabled and
   # gitopsPromoter.enabled are on
