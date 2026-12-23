@@ -14,29 +14,12 @@
 # tenant's parent Argo CD Application Progressing — and the Module 1 health
 # check (and the readiness gate's healthcheck) fails on every subsequent run.
 
-- name: "PRO | Record the promotion MRs that already exist"
-  ansible.builtin.uri:
-    url: >-
-      {{ gitlab_url }}/api/v4/projects/{{ deployment_project_id }}/merge_requests?state=opened&per_page=100
-    headers:
-      PRIVATE-TOKEN: "{{ gitlab_token }}"
-    status_code: [200]
-    validate_certs: false
-    timeout: 20
-  register: promo_mrs_before
-  changed_when: false
-
-- name: "PRO | Remember existing promotion merge request ids"
-  ansible.builtin.set_fact:
-    promo_seen_iids: >-
-      {{
-        (promo_seen_iids | default([]))
-        + (promo_mrs_before.json | map(attribute='iid') | map('int') | list)
-      }}
-
 - name: "PRO | Wait for the promoter to propose {{ promo_app }} for production"
   # The proposal only appears after the QA Application reports Healthy, so
-  # this wait absorbs the QA rollout.
+  # this wait absorbs the QA rollout. Match ANY open proposal for this app's
+  # PROD environment (target_branch scopes it; the newest wins if several
+  # are open): the promoter may have proposed it before this task started,
+  # which a seen/rejected-ids guard would hang on.
   ansible.builtin.uri:
     url: >-
       {{ gitlab_url }}/api/v4/projects/{{ deployment_project_id }}/merge_requests?state=opened&per_page=100
@@ -51,7 +34,6 @@
     (
       promo_mrs.json
       | selectattr('target_branch', 'equalto', 'environment/' ~ promo_app ~ '/prod')
-      | rejectattr('iid', 'in', promo_seen_iids)
       | list | length
     ) > 0
   retries: 40
@@ -63,8 +45,8 @@
       {{
         promo_mrs.json
         | selectattr('target_branch', 'equalto', 'environment/' ~ promo_app ~ '/prod')
-        | rejectattr('iid', 'in', promo_seen_iids)
-        | first
+        | sort(attribute='iid')
+        | last
       }}
 
 - name: "PRO | Wait for the Conforma gate to make the promotion MR mergeable"
