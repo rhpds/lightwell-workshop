@@ -563,18 +563,24 @@
   register: org_attestations
   changed_when: false
 
+- name: "ORG | Normalize the attestation records"
+  # The viewer's response shape changed (the att-viewer-showroom change nests
+  # each attestation's fields under "summary"); tenants deployed before it
+  # still return them top-level. Union both shapes — only one is populated.
+  ansible.builtin.set_fact:
+    org_att_preds: >-
+      {{ (org_attestations.json | map(attribute='summary.predicateType') | select('defined') | list)
+         + (org_attestations.json | map(attribute='predicateType') | select('defined') | list) }}
+    org_att_rekors: >-
+      {{ (org_attestations.json | map(attribute='summary.verification.rekorLogIndex') | select('defined') | list)
+         + (org_attestations.json | map(attribute='verification.rekorLogIndex') | select('defined') | list) }}
+
 - name: "ORG | Provenance and signatures are recorded in Rekor"
   ansible.builtin.assert:
     that:
-      - >-
-        org_attestations.json
-        | selectattr('predicateType', 'search', 'slsa.dev/provenance') | list | length > 0
-      - >-
-        org_attestations.json
-        | selectattr('predicateType', 'search', 'dependency-signatures') | list | length > 0
-      - >-
-        org_attestations.json
-        | map(attribute='verification.rekorLogIndex') | select('defined') | list | length > 0
+      - org_att_preds | select('search', 'slsa.dev/provenance') | list | length > 0
+      - org_att_preds | select('search', 'dependency-signatures') | list | length > 0
+      - org_att_rekors | length > 0
     fail_msg: >-
       The wire-transfer-svc image lacks SLSA provenance or dependency
       signatures, or the attestations carry no Rekor log index.

@@ -9,6 +9,11 @@
 #     makes the agent open one on wire-transfer-svc, and nothing merges it.
 #     With several stacked up, the Module 3 needs_approval impact analysis
 #     hung (OpenCode session never went idle) and no MR was opened.
+#     The org.json campaign's Renovate MRs are deliberately EXCLUDED: the
+#     campaign's intake dedupes on GAV+version, so those MRs can never be
+#     recreated — closing them deletes the branch (Renovate prunes closed
+#     MRs) and burns the campaign for the tenant. tasks/orgjson-campaign.yml
+#     resumes from them instead.
 #   - "Promote (...) to environment/<app>/prod" MRs on acme-deployment.
 #     Every run that publishes leaves them behind, and each one keeps its
 #     PromotionStrategy Progressing — which keeps the tenant's parent Argo CD
@@ -50,6 +55,7 @@
       reset_open_mrs.results
       | map(attribute='json') | flatten
       | selectattr('title', 'match', '^\[(LW|Lightwell)\] ')
+      | rejectattr('title', 'search', 'org[.]json')
       | list
     }}
   loop_control:
