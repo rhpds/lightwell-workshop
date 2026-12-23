@@ -1,15 +1,16 @@
 ---
 # One remediation path of Module 3, driven exactly as the attendee drives it:
-# publish a Lightwell remediation, wait for the agent's MR, watch the pipeline
-# fill the validation table, then either let the policy merge it (low risk) or
-# merge it by hand (high risk), and wait for the build.
+# publish a Lightwell remediation, wait for the Renovate MR, watch the MR
+# pipeline go green, then either let the policy merge it (low risk) or merge
+# it by hand (high risk), and wait for the build.
 #
 # Included twice by module-03.yml with:
 #   path_kind    auto | human
 #   path_gav     groupId:artifactId:version of the base artifact
 #   path_desc    human name used by publish-remediation.sh
 #   path_app     Acme application the policy routes the work to
-#   path_marker  risk marker the agent puts in the MR title
+#   path_marker  v2 risk class the intake writes into the MR description's
+#                validation table row, e.g. "🟢 LOW" or "🔴 HIGH"
 
 - name: "[{{ path_kind }}] Record the merge requests that already exist"
   ansible.builtin.uri:
@@ -116,35 +117,28 @@
         | first
       }}
 
-- name: "[{{ path_kind }}] The MR title carries the risk marker"
+- name: "[{{ path_kind }}] The MR description carries the risk class"
   ansible.builtin.assert:
     that:
-      - path_marker in path_mr.title
+      - path_marker in path_mr.description
     fail_msg: >-
-      MR title "{{ path_mr.title }}" does not
-      carry {{ path_marker }}; the policy routing in Module 3
-      ("Two Applications, Two Policies") no longer matches.
+      MR description does not carry {{ path_marker }}; the policy routing in
+      Module 3 ("Two Applications, Two Policies") no longer matches. v2's
+      intake writes the risk class into the validation table row of the MR
+      description, not the title.
     quiet: true
 
-- name: "[{{ path_kind }}] The Summary names a real CVE"
+- name: "[{{ path_kind }}] The MR carries the v2 artifact contract"
   ansible.builtin.assert:
     that:
-      - "'CVE-' in path_mr.description"
+      - '"artifact_id" in path_mr.description'
     fail_msg: >-
-      The MR description has no CVE. Usually the TPA advisory lookup or the
-      ingested dataset, not the agent.
+      The MR description has no artifact contract block; the intake writes a
+      json block with artifact_id/new_version/old_version that the pipeline
+      reads back.
     quiet: true
 
-- name: "[{{ path_kind }}] The validation table starts Pending"
-  ansible.builtin.assert:
-    that:
-      - path_mr.description is search('Pending')
-    fail_msg: >-
-      The agent pre-filled the validation table; the module says it must wait
-      for the pipeline. The Pending window is short — a re-run may miss it.
-    quiet: true
-
-- name: "[{{ path_kind }}] Wait for the pipeline to fill the validation table"
+- name: "[{{ path_kind }}] Wait for the MR pipeline to go green"
   ansible.builtin.uri:
     url: >-
       {{ gitlab_url }}/api/v4/projects/{{ project_ids[path_app] }}/merge_requests/{{
@@ -157,7 +151,10 @@
     timeout: 20
   register: path_mr_now
   changed_when: false
-  until: path_mr_now.json.description is search('Passed')
+  # PaC posts the pr-check status back to the MR's head pipeline. A green
+  # pipeline is what unlocks the merge in both paths: low risk auto-merges
+  # once it succeeds, high risk stays open for a person.
+  until: (path_mr_now.json.head_pipeline.status | default('')) == 'success'
   retries: 40
   delay: 15
 
@@ -204,10 +201,11 @@
       ansible.builtin.assert:
         that:
           - path_human_mr.json.state == 'opened'
-          - "'Requires human review before merge' in path_human_mr.json.description"
+          - "'A person merges the request' in path_human_mr.json.description"
         fail_msg: >-
           The high-risk MR is {{ path_human_mr.json.state }} or no longer
-          demands review; needs_approval / HIGH did not hold.
+          demands review; needs_approval / HIGH did not hold. v2's intake
+          writes "A person merges the request." into HIGH-risk MRs.
         quiet: true
 
     - name: "[{{ path_kind }}] Wait for GitLab to report the MR mergeable"
