@@ -89,7 +89,9 @@
     "Conforma",
     "conforma",
     "RGCTL",
-    "rgctl"
+    "rgctl",
+    "GHSA",
+    "loggable"
   ],
   "ignoreWords": [
     "Freshservice",
