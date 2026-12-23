@@ -271,17 +271,28 @@ def brief_key_from_gav(gav: str) -> str:
     return ""
 
 
-def load_backport_brief(snow_map: dict[str, Any]) -> tuple[str, str]:
-    """Return (file_name, markdown) from publish-time ConfigMap, or ("", "")."""
-    gav = str(snow_map.get("gav") or "")
-    key = brief_key_from_gav(gav)
-    if not key:
+def load_backport_brief(snow_map: dict[str, Any], app_name: str = "") -> tuple[str, str]:
+    """Return (file_name, markdown) from publish-time ConfigMap, or ("", "").
+
+    When app_name is given, find the GAV whose children contain that app
+    so parallel campaigns attach the correct brief.
+    """
+    gav = ""
+    if app_name:
         for g, entry in (snow_map.get("gavs") or {}).items():
-            if isinstance(entry, dict) and (entry.get("parent") or entry.get("children")):
-                key = brief_key_from_gav(str(g))
-                if key:
+            if isinstance(entry, dict):
+                children = entry.get("children") or {}
+                if app_name in children:
                     gav = str(g)
                     break
+    if not gav:
+        gav = str(snow_map.get("gav") or "")
+    if not gav:
+        for g, entry in (snow_map.get("gavs") or {}).items():
+            if isinstance(entry, dict) and (entry.get("parent") or entry.get("children")):
+                gav = str(g)
+                break
+    key = brief_key_from_gav(gav)
     if not key:
         return "", ""
     code, cm = k8s_request(
@@ -409,17 +420,32 @@ def child_for_path(snow_map: dict[str, Any], gitlab_path: str) -> tuple[str, str
 
 
 def _check_resolve_parent(snow_map: dict[str, Any]) -> None:
-    """Resolve the parent ticket when every child has been resolved."""
-    children = snow_map.get("children") or {}
-    if not isinstance(children, dict) or not children:
-        return
-    all_resolved = all(inc in _resolved for inc in children.values() if inc)
-    if not all_resolved:
-        return
-    parent = str(snow_map.get("parent") or "")
-    if parent and parent not in _resolved:
-        snow_resolve(parent, "All child remediations running in PROD — parent resolved.")
-        _resolved.add(parent)
+    """Resolve parent tickets when every child in their GAV group has been resolved."""
+    for entry in (snow_map.get("gavs") or {}).values():
+        if not isinstance(entry, dict):
+            continue
+        children = entry.get("children") or {}
+        if not isinstance(children, dict) or not children:
+            continue
+        all_resolved = all(inc in _resolved for inc in children.values() if inc)
+        if not all_resolved:
+            continue
+        parent = str(entry.get("parent") or "")
+        if parent and parent not in _resolved:
+            snow_resolve(parent, "All child remediations running in PROD — parent resolved.")
+            _resolved.add(parent)
+    # Fallback for single-GAV maps without gavs
+    if not snow_map.get("gavs"):
+        children = snow_map.get("children") or {}
+        if not isinstance(children, dict) or not children:
+            return
+        all_resolved = all(inc in _resolved for inc in children.values() if inc)
+        if not all_resolved:
+            return
+        parent = str(snow_map.get("parent") or "")
+        if parent and parent not in _resolved:
+            snow_resolve(parent, "All child remediations running in PROD — parent resolved.")
+            _resolved.add(parent)
 
 
 def pr_terminal_status(pr: dict) -> str | None:
@@ -559,8 +585,9 @@ def scan_merged_mrs() -> None:
                     )
             if is_lightwell_renovate_mr(mr):
                 print(f"Lightwell MR merged for {path}")
+                app = path.rsplit("/", 1)[-1] if path else ""
                 if child and child not in _resolved:
-                    brief_name, brief_body = load_backport_brief(snow_map)
+                    brief_name, brief_body = load_backport_brief(snow_map, app)
                     if brief_name and brief_body:
                         ensure_brief_on_ticket(child, brief_name, brief_body)
                         if parent:

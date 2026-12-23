@@ -8,7 +8,7 @@ same change.
 - **HANDOFF.md** — short operational list (what’s done / next / gotchas).
 - **ADR.md** — why we chose it (context, decision, consequences).
 
-Last synced with HANDOFF: 2026-12-19 (ADR-106 attestation viewer per tenant)
+Last synced with HANDOFF: 2026-12-23 (ADR-110 DoS demo, ADR-109 label persistence, ADR-108 Snow lifecycle, ADR-107 showroom V2 rewrite)
 
 ---
 
@@ -1290,3 +1290,43 @@ Copy and fill for each new decision:
 | **Context** | The attestation viewer (`redhat-ads-tech/attestation-viewer`, image `quay.io/tssc_demos/attestation-viewer:latest`) is a Quarkus + React web application that lists container images in a Nexus OCI registry, enumerates their OCI referrers (Tekton Chains SLSA provenance, cosign signatures, custom dependency signature reports), decodes Sigstore bundles, and verifies signatures on demand via cosign. It was initially deployed as a single-instance service in a fixed `attestation-viewer` namespace with hardcoded tenant configuration. Each tenant has its own Nexus OCI registry, so a single instance cannot serve all tenants without multi-tenant authentication (planned but not yet implemented). |
 | **Decision** | Deploy one attestation-viewer instance per tenant via `bootstrap-tenant/templates/attestation-viewer/` (namespace, ConfigMap, ServiceAccount, RoleBinding, Deployment, Service, Route). Namespace: `attestation-viewer-{guid}`. Route: `attestation-viewer-{guid}.{domain}` (explicit `spec.host` to avoid the auto-generated `appname-namespace` qualifier). ConfigMap templated with the tenant's Nexus OCI registry host, TUF mirror URL, and Rekor search UI URL — all derived from `attestationViewer.rhtasNamespace` (default `trusted-artifact-signer`) so TAS endpoint references are configurable. Init container fetches cosign from TAS cli-server (`http://cli-server.{rhtasNs}.svc:8080`). Tenant user gets `view` RoleBinding. No ClusterRole — the app reads Nexus via HTTP (anonymous read on `format=oci` repos) and TAS via HTTP. Toggle: `attestationViewer.enabled` (default `true`). Image: `attestationViewer.image` (default `quay.io/tssc_demos/attestation-viewer:latest`). |
 | **Consequences** | Each tenant gets its own attestation-viewer pod (~256Mi), Route, and ConfigMap. The per-tenant pattern matches snow-mock, OpenCode, and other tenant services. No multi-tenant auth code needed — each instance serves exactly one tenant's registry. Future multi-tenant support (Keycloak OIDC, tenant resolution from username) is documented in `attestation-viewer/docs/multi-tenant-auth-plan.md` and would replace per-tenant instances with a single cluster-wide deployment. |
+
+## ADR-107 — Showroom V2 full rewrite
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-23 |
+| **Title** | Rewrite all showroom modules for V2 platform (EagleEye, OpenShell, Argo Promoter) |
+| **Context** | The V1 showroom content referenced Ansible Orchestrator as the remediation control plane, used single-app flows, and predated EagleEye, OpenShell, Argo Promoter, and Conforma. V2 uses Tekton pipelines, per-run OpenShell sandboxes, EagleEye campaign UI, and Argo CD promotion with Conforma policy gates. The content needed a complete rewrite, not incremental edits. |
+| **Decision** | Rewrote all 5 modules (0-4) plus index and conclusion. Module 0: added OSV section and Two Paths diagrams. Module 1: 6-app table, 5-layer architecture, lwarch.png diagram. Module 2: updated pipeline steps (8 tasks including verify-dependency-signatures, attest-dependency-report), Conforma promotion preview, PNC signing key collapsible. Module 3: Exercise 1 (commons-text low-risk auto-merge) and Exercise 2 (org.json 4-app blast radius) with EagleEye campaign, remIQ plan review, OpenShell credential isolation, DoS before/after, traceability chain, release dashboard. Removed all Ansible Orchestrator references. Deleted 38 orphaned images, added 41 new. |
+| **Consequences** | Content now matches V2 infrastructure. EagleEye is framed as a customer custom console plugin (not a product). "Platform engineer" replaces "DevSecOps engineer" for Acme role. Total lab duration 85 minutes across 2 exercises. |
+
+## ADR-108 — Snow incidents resolve only when PROD runs the remediated image
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-23 |
+| **Title** | Bridge resolves Snow child incidents only after PROD deployment matches the expected image |
+| **Context** | ADR-100 resolved Snow incidents on MR merge. This was premature — a merged MR only means the code reached the main branch, not that it's running in PROD. The gap meant incidents showed as resolved while PROD still ran the vulnerable image. |
+| **Decision** | On MR merge, the bridge sets `u_expected_image` (merge commit SHA) on the Snow child incident but does NOT resolve it. On PROD ArgoCD Healthy event, the bridge reads the actual running image tag from the Deployment in `{user}-app` namespace and compares it against `u_expected_image`. Resolves only on match. Parent resolves when all children resolve. Added Role/RoleBinding for bridge SA to read deployments in app namespace. Comments use markdown formatting. |
+| **Consequences** | Snow incidents accurately reflect PROD state. Requires RBAC for bridge to read deployments. The `u_expected_image` field acts as a contract between merge and deploy. Supersedes the MR-merge resolution from ADR-100. |
+
+## ADR-109 — lightwell/adapt label persists after agent fix
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-22 |
+| **Title** | The lightwell/adapt label must persist on an MR even after the agent fix makes tests pass |
+| **Context** | When the adapt-plan agent pushes a fix onto a Renovate MR, `report-validation` in the PaC pipeline labeled it `lightwell/adapt`. But on the subsequent run (after the fix made tests pass), `report-validation` would downgrade the label to `lightwell/clean`, losing the audit trail that an AI agent had modified the code. |
+| **Decision** | Added a `was_adapted` check in `.tekton/build-pull-request.yaml` across all 6 Acme app repos. Before downgrading to `lightwell/clean`, the pipeline checks if the MR was previously labeled `lightwell/adapt`. If so, the label persists regardless of current test outcomes. |
+| **Consequences** | Reviewers always know an MR was agent-modified. The label is a permanent marker, not a status indicator. Applied to all 6 upstream repos on v2-main. |
+
+## ADR-110 — CVE-2022-45688 DoS demonstration via SwiftParseServlet
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-23 |
+| **Title** | Add a before/after DoS exercise for CVE-2022-45688 in showroom module 3 |
+| **Context** | CVE-2022-45688 causes a StackOverflowError in org.json's JSONML/XML parsers via deeply nested input. The error is completely invisible at any Tomcat log level — the thread dies silently and returns an empty HTTP 500 response. This makes it a compelling security demonstration: the vulnerable code fails without any trace, while the patched code returns a controlled HTTP 400 with an error message. |
+| **Decision** | Added `SwiftParseServlet` to `wire-transfer-svc` exposing `/api/swift/parse` endpoint. Showroom module 3 includes before/after exercises using Python scripts (not bash, to avoid job control noise in Showroom terminal). Depth 10000 reliably triggers StackOverflowError on production Tomcat. The "before" exercise shows the silent failure (empty response, no logs). The "after" exercise shows the controlled rejection with a clear error message after Lightwell remediation. |
+| **Consequences** | Demonstrates real-world security impact beyond version bumping. SwiftParseServlet needs to be pushed to upstream `redhat-ads-tech/wire-transfer-svc` v2-main (committed locally, not yet pushed). Python scripts avoid bash background process noise. The 16-hop correspondent banking policy narrative provides domain context for the XML depth parameter. |

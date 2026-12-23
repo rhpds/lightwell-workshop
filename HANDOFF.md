@@ -8,7 +8,7 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
-Last updated: 2026-12-19 (ADR-106 attestation viewer per tenant)
+Last updated: 2026-12-23 (showroom rewrite, Snow lifecycle, DoS demo, label fix)
 
 ## Where the pieces live
 
@@ -25,6 +25,20 @@ Last updated: 2026-12-19 (ADR-106 attestation viewer per tenant)
 | Tekton remediation pipeline stages | this repo — [`PIPELINE-FLOW.md`](PIPELINE-FLOW.md) (intake ≠ app; three pipelines) |
 | PR failure adapt-plan (plan issue → `/approve-plan` on issue → push onto Renovate MR; Dev Spaces on re-fail) | OpenSpec [`openspec/changes/build-failure-adapt-plan/`](openspec/changes/build-failure-adapt-plan/) · [ADR-070](ADR.md#adr-070--build-pull-request-failure-adapt-plan-junction) · [ADR-082](ADR.md#adr-082--one-mr-adapt-plan-approve-on-issue) · [ADR-072](ADR.md#adr-072--dev-spaces-on-adapt-plan-re-failure) · E2E `qa-automation/test-adapt-plan-flow.sh` · agent/runner in `rhpds/lw-sdlc-opencode` |
 
+## Open items
+
+- **TPA residual GHSA advisories after backport.** Upstream GHSA advisories
+  for CVE-2023-5072 and CVE-2026-59171 remain after rhlw-00003 remediation
+  because their fixed versions (`20231013`) differ from Lightwell's backport
+  version. RHLW advisories are correctly cleared. Needs TPA version comparator
+  fix or VEX support. Noted in showroom content.
+
+- **Old opencode persistent instance.** The long-running `opencode` Sandbox CR
+  in `sdlc-{guid}` is no longer needed (adapt-plan uses per-run OpenShell
+  sandboxes). Can be removed by deleting `templates/sdlc/opencode.yaml` and
+  `opencode-ui-gate.yaml`, but need to verify nothing else references the
+  `opencode-llm` secret.
+
 ## Recently done
 
 - **Removed the long-running OpenCode server and the demo dashboard (23 Dec,
@@ -40,6 +54,42 @@ Last updated: 2026-12-19 (ADR-106 attestation viewer per tenant)
   deleted file — adapt-plan sets `OPENCODE_SA=opencode`), Secret `opencode-llm`,
   the `opencodeImage` helper, and `gitlab-root-pat` + its sync Job.
   → [ADR-107](ADR.md#adr-107--remove-the-long-running-opencode-server-and-the-demo-dashboard)
+
+- **AgnosticV PR #29240 merged (21 Dec).** AWS V2 cluster/tenant catalog
+  items on `rhpds/agnosticv` branch `lb1815-aws-v2`.
+
+- **Showroom full rewrite (17-23 Dec).** All modules rewritten for V2:
+  EagleEye campaign flow, OpenShell sandbox, Argo Promoter QA/PROD,
+  Conforma gates, remIQ plans, DoS before/after exercises, credential
+  isolation explainer, traceability chain, release dashboard. Removed all
+  Ansible Orchestrator references. 38 orphaned images deleted, 41 new added.
+
+- **Snow lifecycle fix (23 Dec).** Bridge resolves child incidents only
+  when PROD runs the specific remediated image (u_expected_image matching).
+  Parent resolves when all children resolve. Comments use markdown. RBAC
+  added for bridge to read deployments in app namespace.
+
+- **Bridge parallel campaign fix (23 Dec).** Two bugs when overlapping
+  campaigns: load_backport_brief grabbed the wrong GAV's brief, and
+  _check_resolve_parent only checked top-level children (overwritten by
+  the last intake). Fixed by matching app→GAV and iterating all GAV groups.
+  Tested on cvq57 with parallel commons-text + org.json campaigns.
+
+- **lightwell/adapt label persistence (22 Dec).** Once an MR is labeled
+  `lightwell/adapt`, it stays even after the agent fix makes tests pass.
+  Pushed to all 6 upstream app repos on v2-main.
+
+- **CVE-2022-45688 DoS demo (23 Dec).** SwiftParseServlet added to
+  wire-transfer-svc. Before/after exercises in showroom module 3 using
+  Python scripts. Depth 10000 reliably triggers silent StackOverflowError.
+
+- **GHSA advisory fix (23 Dec).** Corrected `GHSA-pfh2-hfmq-phg5` (json-path)
+  to `GHSA-3vqj-43w4-2q58` (org.json) in backport brief. Adapt-plan alias
+  now publishes all 3 CVEs.
+
+- **Cluster fixes (18-21 Dec).** OpenShell preflight disabled for Argo CD,
+  Dev Spaces chePhase accepts Active, GitLab signup disabled, PNC signing
+  key ConfigMap added.
 
 - **Per-tenant attestation viewer (19 Dec, ADR-106).** Deploys the
   attestation viewer (`redhat-ads-tech/attestation-viewer`, image
