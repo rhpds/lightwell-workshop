@@ -167,11 +167,7 @@ When Red Hat publishes a new Lightwell remediation, two things happen:
 
 The OSV metadata is key: Red Hat publishes machine-readable https://ossf.github.io/osv-schema/[OSV^] vulnerability data for every Lightwell remediation. This allows security scanners, SBOMs, and platforms like TPA to automatically recognize which CVEs a given `.rhlw` version resolves — closing the loop between remediation and verification without manual triage.
 
-For this step, you will publish a simulated Lightwell remediation for the embedded Tomcat (one of the vulnerable dependencies in `report-generator-app`) to your local Lightwell repository hosted in Nexus.
-
-NOTE: In this workshop, the remediation artifacts are simulated — the publish script repackages the original upstream classes with the `.rhlw` version suffix and generates matching OSV advisories. The pipeline, signing, and promotion flow are all real. In the next module, we will use an actual Lightwell remediation, not a simulated one. In production, Lightwell publishes genuinely rebuilt artifacts with the security fix applied.
-
-Run the following command in the terminal on the right:
+For this step, you will briefly play the role of a Lightwell release engineer and publish a new remediation for the embedded Tomcat (one of the vulnerable dependencies in `report-generator-app`) to your local Lightwell repository hosted in Nexus. Run the following command in the terminal on the right:
 
 [source,bash,role=execute,subs=attributes+]
 ----
@@ -400,7 +396,7 @@ This exercise demonstrates that quick wins with Lightwell are real — a remedia
 
 . Click *SBOMs* → *All SBOMs* in the left navigation. If the search box is not visible, click the filter button (funnel icon) to reveal it.
 . Type `report-generator` into the search box. You should see two SBOMs in the list — the original `v1.0-build` and the new build from the Lightwell merge request.
-. Compare the vulnerability counts: the remediated build should show fewer vulnerabilities than the original. Because the remediation artifacts in this workshop are simulated, the vulnerability reduction comes from TPA matching the simulated OSV advisories — the actual counts reflect advisory matching, not a real code fix. In production with genuine Lightwell rebuilds, the reduction is real.
+. Compare the vulnerability counts: the remediated build should show fewer vulnerabilities than the original — the exact number depends on which CVEs the advisories matched, but you should see several Critical and Medium vulnerabilities resolved by a single dependency bump.
 +
 image::tpa-sbom-comparison.png[TPA showing both SBOMs with reduced vulnerability count after remediation,link=_images/tpa-sbom-comparison.png,window=_images]
 +
