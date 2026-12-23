@@ -221,6 +221,14 @@
   changed_when: false
   failed_when: m2_build.rc != 0
 
+- name: "M2 | Promote report-generator-app to production"
+  # The module's "Promoting to Production" sneak peek: the attendee watches
+  # the Conforma-gated promotion MR appear and merges it. Skipping this is
+  # what left PromotionStrategies Progressing and broke Module 1 on reruns.
+  ansible.builtin.include_tasks: promotion.yml
+  vars:
+    promo_app: report-generator-app
+
 - name: "M2 | Refresh the TPA token"
   ansible.builtin.include_tasks: tpa-token.yml
 

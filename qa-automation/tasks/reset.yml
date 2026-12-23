@@ -9,7 +9,13 @@
 #     makes the agent open one on wire-transfer-svc, and nothing merges it.
 #     With several stacked up, the Module 3 needs_approval impact analysis
 #     hung (OpenCode session never went idle) and no MR was opened.
-# On a fresh seat there is nothing to close, so the first run behaves exactly
+#   - "Promote (...) to environment/<app>/prod" MRs on acme-deployment.
+#     Every run that publishes leaves them behind, and each one keeps its
+#     PromotionStrategy Progressing — which keeps the tenant's parent Argo CD
+#     Application Progressing and fails Module 1 (and the readiness gate) on
+#     the next run. These are not closed but merged, exactly as the attendee
+#     would: closing them does not converge the Application.
+# On a fresh seat there is nothing to do, so the first run behaves exactly
 # like an attendee's.
 
 - name: List open merge requests on the Acme apps
@@ -48,3 +54,104 @@
     }}
   loop_control:
     label: "!{{ item.iid }} {{ item.title }}"
+
+- name: List promotion MRs left by earlier runs
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_url }}/api/v4/projects/{{ deployment_project_id }}/merge_requests?state=opened&per_page=100
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    status_code: [200]
+    validate_certs: false
+    timeout: 20
+  register: reset_promo_mrs
+  changed_when: false
+
+- name: Set the leftover promotion MR list
+  ansible.builtin.set_fact:
+    reset_promo_open: >-
+      {{ reset_promo_mrs.json
+         | selectattr('title', 'match', '^Promote \(')
+         | list }}
+
+- name: Wait for leftover promotion MRs to clear the Conforma gate
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_url }}/api/v4/projects/{{ deployment_project_id }}/merge_requests/{{ item.iid }}
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    status_code: [200]
+    validate_certs: false
+    timeout: 20
+  register: reset_promo_ready
+  changed_when: false
+  until: >-
+    reset_promo_ready.json.detailed_merge_status | default('') == 'mergeable'
+    or (reset_promo_ready.json.head_pipeline.status | default('')) in ['failed', 'canceled']
+  retries: 40
+  delay: 15
+  loop: "{{ reset_promo_open }}"
+  loop_control:
+    label: "!{{ item.iid }} {{ item.title }}"
+
+- name: Merge leftover promotion MRs (as the attendee does)
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_url }}/api/v4/projects/{{ deployment_project_id }}/merge_requests/{{ item.iid }}/merge
+    method: PUT
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    body_format: json
+    body:
+      merge_when_pipeline_succeeds: true
+    status_code: [200, 201, 405]
+    validate_certs: false
+    timeout: 30
+  register: reset_promo_merge
+  changed_when: true
+  # 405 means the gate is still running; the wait below retries it.
+  loop: "{{ reset_promo_open }}"
+  loop_control:
+    label: "!{{ item.iid }} {{ item.title }}"
+
+- name: Wait for leftover promotions to land
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_url }}/api/v4/projects/{{ deployment_project_id }}/merge_requests/{{ item }}
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    status_code: [200]
+    validate_certs: false
+    timeout: 20
+  register: reset_promo_landed
+  changed_when: false
+  until: reset_promo_landed.json.state in ['merged', 'closed']
+  retries: 40
+  delay: 15
+  failed_when: reset_promo_landed.json.state != 'merged'
+  loop: "{{ reset_promo_open | map(attribute='iid') | list }}"
+  loop_control:
+    label: "!{{ item }}"
+
+- name: Wait for the tenant Application to settle after the promotions
+  # Merging a promotion flips the parent Application Progressing until Argo
+  # CD rolls the PROD deployment out. Module 1 checks this Application's
+  # health immediately, so wait here instead: a timeout means a promotion
+  # above never landed or a PromotionStrategy is still mid-flight.
+  kubernetes.core.k8s_info:
+    api_version: argoproj.io/v1alpha1
+    kind: Application
+    name: "lightwell-tenant-{{ tenant_guid }}"
+    namespace: openshift-gitops
+  register: reset_tenant_app
+  changed_when: false
+  until: >-
+    reset_tenant_app.resources | length > 0
+    and reset_tenant_app.resources[0].status.health.status == 'Healthy'
+    and reset_tenant_app.resources[0].status.sync.status == 'Synced'
+  retries: 40
+  delay: 15
+  failed_when: >-
+    reset_tenant_app.resources | length == 0
+    or reset_tenant_app.resources[0].status.health.status != 'Healthy'
+    or reset_tenant_app.resources[0].status.sync.status != 'Synced'
