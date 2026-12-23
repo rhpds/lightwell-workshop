@@ -1,4 +1,4 @@
-.Lab access and credentials (click to expand)
+.*Lab access and credentials (click to expand)*
 [%collapsible]
 ====
 Everything below is already running. The tabs on the right of this Showroom

@@ -296,7 +296,7 @@ image::pipeline-run-renovate.png[Tekton pipeline building the remediated app,lin
 .. *generate-upload-sbom* — produces a CycloneDX SBOM and uploads it to TPA
 .. *promote-to-deployment-repo* — commits the new image tag to the `acme-deployment` repository, triggering the GitOps promotion flow
 
-.How does dependency signature verification work?
+.*How does dependency signature verification work?*
 [%collapsible]
 ====
 The `verify-dependency-signatures` task checks every dependency artifact before the build begins. It works in two ways depending on the source:
