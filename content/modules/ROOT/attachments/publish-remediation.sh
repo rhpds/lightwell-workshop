@@ -17,7 +17,7 @@
 #   ./publish-remediation.sh org.json:json:20220320 0.0.rhlw-00003 "org.json nesting" CVE-2022-45688
 #   ./publish-remediation.sh adapt-plan   # same GAV — Showroom student path
 #
-# CVE_IDS=CVE-2022-45688 overrides TPA search when the tenant CVE corpus
+# CVE_IDS=CVE-2022-45688,CVE-2023-5072 overrides TPA search when the tenant CVE corpus
 # lacks the advisory (q=json matches jackson). A CVE in [description] is
 # also preferred when TPA returns unrelated hits.
 
@@ -35,7 +35,7 @@ fi
 
 # Showroom / operator alias for the adapt-plan junction (ADR-073 / ADR-087).
 if [ "${1:-}" = "adapt-plan" ] || [ "${1:-}" = "--adapt-plan" ]; then
-  set -- "org.json:json:20220320" "0.0.rhlw-00003" "org.json nesting" "CVE-2022-45688"
+  set -- "org.json:json:20220320" "0.0.rhlw-00003" "org.json nesting" "CVE-2022-45688,CVE-2023-5072,CVE-2026-59171"
 fi
 
 if [ $# -lt 2 ]; then
@@ -44,7 +44,7 @@ if [ $# -lt 2 ]; then
   echo ""
   echo "Example:"
   echo "  $0 com.fasterxml.jackson.core:jackson-databind:2.13.5 rhlw-00001 \"Jackson Databind\""
-  echo "  $0 org.json:json:20220320 0.0.rhlw-00003 \"org.json nesting\" CVE-2022-45688"
+  echo "  $0 org.json:json:20220320 0.0.rhlw-00003 \"org.json nesting\" CVE-2022-45688,CVE-2023-5072,CVE-2026-59171"
   echo "  $0 adapt-plan"
   exit 1
 fi
