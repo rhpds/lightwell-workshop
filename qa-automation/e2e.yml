@@ -74,8 +74,9 @@
         url: "https://console-openshift-console.{{ domain }}"
     # Module 3, Exercise 2: the org.json campaign. The intake keys its
     # PipelineRun name off the GAV+version and the junction jar requires the
-    # exact 0.0.rhlw-00003 suffix, so the campaign runs at most once per
-    # tenant (the guard in tasks/orgjson-campaign.yml fails fast on a rerun).
+    # exact 0.0.rhlw-00003 suffix, so the campaign starts at most once per
+    # tenant; tasks/orgjson-campaign.yml makes it idempotent — a run that
+    # died mid-campaign resumes from the open merge requests.
     org_apps:
       - wire-transfer-audit
       - wire-transfer-notify
