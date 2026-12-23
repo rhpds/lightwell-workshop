@@ -1,7 +1,7 @@
 # Backport brief — org.json:json:20220320.0.0.rhlw-00003
 
 Library-level note for Lightwell rebuild of `org.json:json:20220320`
-(CVE-2022-45688 / GHSA-pfh2-hfmq-phg5). Written once at publish time; every
+(CVE-2022-45688 / GHSA-3vqj-43w4-2q58). Written once at publish time; every
 affected app reuses this brief (call-site map / adapt-plan / ServiceNow).
 
 ## Coordinates
@@ -11,7 +11,7 @@ affected app reuses this brief (call-site map / adapt-plan / ServiceNow).
 | Upstream | `org.json:json:20220320` |
 | Remediated | `org.json:json:20220320.0.0.rhlw-00003` |
 | CVE | CVE-2022-45688 |
-| Advisory | GHSA-pfh2-hfmq-phg5 |
+| Advisory | GHSA-3vqj-43w4-2q58 |
 | Failure mode fixed | Stack overflow DoS via crafted XML/JSON |
 
 ## What changed
