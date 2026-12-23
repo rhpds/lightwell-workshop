@@ -291,3 +291,12 @@
   delay: 15
   changed_when: false
   failed_when: path_build.rc != 0
+
+- name: "[{{ path_kind }}] Promote {{ path_app }} to production"
+  # Module 3 ends with the attendee merging the app's promotion MR in
+  # acme-deployment. Skipping it leaves the PromotionStrategy Progressing,
+  # which keeps the tenant's parent Application Progressing and fails the
+  # Module 1 health check on the next run.
+  ansible.builtin.include_tasks: promotion.yml
+  vars:
+    promo_app: "{{ path_app }}"

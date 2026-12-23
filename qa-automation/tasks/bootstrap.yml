@@ -81,3 +81,24 @@
       {{
         dict(apps | zip(gitlab_projects.results | map(attribute='json.id') | list))
       }}
+
+- name: Look up the GitLab project id for the deployment repository
+  # The GitOps Promoter proposes each PROD environment as a merge request on
+  # acme-<guid>/acme-deployment; the promotion step and the reset between
+  # runs need its project id.
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_url }}/api/v4/projects/{{
+        (('acme-' ~ tenant_guid ~ '/acme-deployment') | urlencode) | replace('/', '%2F')
+      }}
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    status_code: [200]
+    validate_certs: false
+    timeout: 20
+  register: gitlab_deployment_project
+  changed_when: false
+
+- name: Record the deployment project id
+  ansible.builtin.set_fact:
+    deployment_project_id: "{{ gitlab_deployment_project.json.id }}"

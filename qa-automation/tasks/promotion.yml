@@ -1,0 +1,151 @@
+---
+# Promote an application to production, exactly as the attendee does in the
+# "Promote to Production" steps of Modules 2 and 3: after a merge lands in the
+# app repository, the pipeline commits the new image tag to acme-deployment,
+# the GitOps Promoter hydrates QA (auto-merged), and once QA is healthy it
+# proposes the PROD environment as a merge request. That MR is Conforma-gated:
+# GitLab only reports it mergeable once the image signature, SLSA provenance,
+# and SBOM checks pass. The attendee reviews it and clicks Merge.
+#
+# Included with:
+#   promo_app  Acme application to promote, e.g. report-generator-app
+#
+# Without this step the PromotionStrategy stays Progressing, which keeps the
+# tenant's parent Argo CD Application Progressing — and the Module 1 health
+# check (and the readiness gate's healthcheck) fails on every subsequent run.
+
+- name: "PRO | Record the promotion MRs that already exist"
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_url }}/api/v4/projects/{{ deployment_project_id }}/merge_requests?state=opened&per_page=100
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    status_code: [200]
+    validate_certs: false
+    timeout: 20
+  register: promo_mrs_before
+  changed_when: false
+
+- name: "PRO | Remember existing promotion merge request ids"
+  ansible.builtin.set_fact:
+    promo_seen_iids: >-
+      {{
+        (promo_seen_iids | default([]))
+        + (promo_mrs_before.json | map(attribute='iid') | map('int') | list)
+      }}
+
+- name: "PRO | Wait for the promoter to propose {{ promo_app }} for production"
+  # The proposal only appears after the QA Application reports Healthy, so
+  # this wait absorbs the QA rollout.
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_url }}/api/v4/projects/{{ deployment_project_id }}/merge_requests?state=opened&per_page=100
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    status_code: [200]
+    validate_certs: false
+    timeout: 20
+  register: promo_mrs
+  changed_when: false
+  until: >-
+    (
+      promo_mrs.json
+      | selectattr('target_branch', 'equalto', 'environment/' ~ promo_app ~ '/prod')
+      | rejectattr('iid', 'in', promo_seen_iids)
+      | list | length
+    ) > 0
+  retries: 40
+  delay: 15
+
+- name: "PRO | Record the promotion MR"
+  ansible.builtin.set_fact:
+    promo_mr: >-
+      {{
+        promo_mrs.json
+        | selectattr('target_branch', 'equalto', 'environment/' ~ promo_app ~ '/prod')
+        | rejectattr('iid', 'in', promo_seen_iids)
+        | first
+      }}
+
+- name: "PRO | Wait for the Conforma gate to make the promotion MR mergeable"
+  # The gate runs as a proposedCommitStatus on the PROD proposal; until it
+  # passes, GitLab reports the MR unmergeable and the merge API returns 405.
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_url }}/api/v4/projects/{{ deployment_project_id }}/merge_requests/{{ promo_mr.iid }}
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    status_code: [200]
+    validate_certs: false
+    timeout: 20
+  register: promo_mr_now
+  changed_when: false
+  until: >-
+    promo_mr_now.json.detailed_merge_status | default('') == 'mergeable'
+    or (promo_mr_now.json.head_pipeline.status | default('')) in ['failed', 'canceled']
+  retries: 40
+  delay: 15
+
+- name: "PRO | The promotion MR is mergeable"
+  ansible.builtin.assert:
+    that:
+      - promo_mr_now.json.detailed_merge_status == 'mergeable'
+    fail_msg: >-
+      Promotion MR !{{ promo_mr.iid }} ("{{ promo_mr.title }}") is not
+      mergeable: detailed_merge_status={{
+      promo_mr_now.json.detailed_merge_status | default('?') }}, pipeline={{
+      promo_mr_now.json.head_pipeline.status | default('none') }}. The Conforma
+      gate (image signature, SLSA provenance, SBOM) did not pass.
+    quiet: true
+
+- name: "PRO | Merge the promotion MR (what the attendee clicks)"
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_url }}/api/v4/projects/{{ deployment_project_id }}/merge_requests/{{ promo_mr.iid }}/merge
+    method: PUT
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    body_format: json
+    body:
+      merge_when_pipeline_succeeds: true
+    status_code: [200, 201]
+    validate_certs: false
+    timeout: 30
+  register: promo_merge
+  changed_when: true
+  failed_when: >-
+    promo_merge.json.state | default('') not in ['merged', 'merge_when_pipeline_succeeds']
+
+- name: "PRO | Wait for the merge to land"
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_url }}/api/v4/projects/{{ deployment_project_id }}/merge_requests/{{ promo_mr.iid }}
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    status_code: [200]
+    validate_certs: false
+    timeout: 20
+  register: promo_merged
+  changed_when: false
+  until: promo_merged.json.state == 'merged'
+  retries: 40
+  delay: 15
+
+- name: "PRO | Wait for {{ promo_app }} to be Healthy in production"
+  kubernetes.core.k8s_info:
+    api_version: argoproj.io/v1alpha1
+    kind: Application
+    name: "{{ promo_app }}-prod-{{ tenant_guid }}"
+    namespace: openshift-gitops
+  register: promo_prod
+  changed_when: false
+  until: >-
+    promo_prod.resources | length > 0
+    and promo_prod.resources[0].status.health.status == 'Healthy'
+    and promo_prod.resources[0].status.sync.status == 'Synced'
+  retries: 40
+  delay: 15
+  failed_when: >-
+    promo_prod.resources | length == 0
+    or promo_prod.resources[0].status.health.status != 'Healthy'
+    or promo_prod.resources[0].status.sync.status != 'Synced'
