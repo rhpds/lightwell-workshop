@@ -78,7 +78,7 @@
     path_gav: "org.apache.commons:commons-text:1.9"
     path_desc: "Apache Commons Text"
     path_app: benefits-mgmt-app
-    path_marker: "🟢"
+    path_marker: "🟢 LOW"
 
 - name: "M3 | High-risk path — needs_approval / HIGH"
   ansible.builtin.include_tasks: remediation-path.yml
@@ -87,7 +87,7 @@
     path_gav: "com.h2database:h2:1.4.200"
     path_desc: "H2 Database Engine"
     path_app: wire-transfer-svc
-    path_marker: "🔴"
+    path_marker: "🔴 HIGH"
 
 - name: "M3 | ServiceNow raised the incidents"
   ansible.builtin.shell: |
