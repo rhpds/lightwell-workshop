@@ -27,6 +27,20 @@ Last updated: 2026-12-19 (ADR-106 attestation viewer per tenant)
 
 ## Recently done
 
+- **Removed the long-running OpenCode server and the demo dashboard (23 Dec,
+  ADR-107).** `Sandbox/opencode` + Service `opencode:4096` + `opencode-ui-gate`
+  had no consumer in v2: OpenCode runs per adapt-plan run in its own
+  `Sandbox/adapt-<run-id>` (ADR-070) and inside Dev Spaces for the handoff.
+  The demo dashboard was the old way to start a remediation; EagleEye replaced
+  it (61 mentions in v2 content vs 0 for the dashboard), so the `demo-dashboard/`
+  tree and its chart templates are gone along with the sync-wave-3 credential
+  hook that could wedge a tenant sync.
+  **Kept on purpose, because adapt-plan and Dev Spaces still need them:**
+  ServiceAccount `opencode` (it lives in `verifier-rbac.yaml`, not in the
+  deleted file — adapt-plan sets `OPENCODE_SA=opencode`), Secret `opencode-llm`,
+  the `opencodeImage` helper, and `gitlab-root-pat` + its sync Job.
+  → [ADR-107](ADR.md#adr-107--remove-the-long-running-opencode-server-and-the-demo-dashboard)
+
 - **Per-tenant attestation viewer (19 Dec, ADR-106).** Deploys the
   attestation viewer (`redhat-ads-tech/attestation-viewer`, image
   `quay.io/tssc_demos/attestation-viewer:latest`) per tenant in
@@ -774,9 +788,9 @@ Last updated: 2026-12-19 (ADR-106 attestation viewer per tenant)
   create instead of exiting 1. Credentials can be injected later with
   `automation/gitops/bootstrap-tenant/scripts/inject-env-secrets.sh`.
   → [ADR-001](ADR.md#adr-001--optional-lightwell-network-credentials)
-- Dashboard is **off by default** (`sdlc.dashboard.enabled: false`). Its
-  credential-sync hook sits at sync-wave 3 and used to block waves 4–5.
-  → [ADR-002](ADR.md#adr-002--dashboard-off-by-default)
+- Demo dashboard is **removed** (was off by default under ADR-002; EagleEye
+  replaced it). Its sync-wave-3 credential hook went with it.
+  → [ADR-107](ADR.md#adr-107--remove-the-long-running-opencode-server-and-the-demo-dashboard)
 - EDA job templates are created **per AAP organization**, not Controller-wide
   by name, and all five exist. Previously the second tenant onwards got none.
   → [ADR-003](ADR.md#adr-003--eda-job-templates-scoped-per-aap-organization)

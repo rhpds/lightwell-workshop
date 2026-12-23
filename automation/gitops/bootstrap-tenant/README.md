@@ -8,7 +8,7 @@ and [ADR-071](../../../ADR.md#adr-071--remove-ao-and-aap-from-this-project).
 
 Deployed once per tenant order via AgnosticV → Argo CD (`ocp4_workload_gitops_bootstrap` path `automation/gitops/bootstrap-tenant`).
 
-Chart **v0.5.3** provisions T1–T4 plus the **SDLC control plane** (OpenCode, EDA bootstrap, Nexus webhooks, dashboard) in one release. T0 AgnosticV wiring is outside the chart.
+Chart **v0.5.3** provisions T1–T4 plus the **SDLC control plane** (EDA bootstrap, Nexus webhooks, per-run OpenCode Sandboxes) in one release. T0 AgnosticV wiring is outside the chart.
 
 ## What this chart creates
 
@@ -22,7 +22,6 @@ Chart **v0.5.3** provisions T1–T4 plus the **SDLC control plane** (OpenCode, E
 | **EDA** | `eda-bootstrap` Job — project, decision env, activation `sdlc-remediation-<guid>`, Controller JTs (Start/Resume Orchestrator + worker JTs) |
 | **Automation Orchestrator** | Installed by **bootstrap-infra** (one shared instance). AO has **projects**, not AAP orgs — that is the isolation boundary. `ao-bootstrap` creates project `lightwell-{guid}`, grants the student `project-admin` only there, removes them from the built-in `users` group (so they never see the shared `default` project), and uses guid-scoped webhook paths. List APIs hide other tenants’ workflows. |
 | **OpenCode** | No long-running server. OpenCode runs **per adapt-plan run** in its own ephemeral `Sandbox/adapt-<run-id>` (ADR-070), and **inside Dev Spaces** for the human handoff. This chart still provides what both need: SA `opencode` (verifier RBAC), Secret `opencode-llm`, and `gitlab-root-pat` from Job **`sync-gitlab-pat`**. When `sdlc.tracing.enabled`, each run exports OTLP to the cluster collector (`sdlc.tracing.endpoint`). Tempo itself is not in this chart. |
-| **Demo dashboard** | Deployment + Service + authenticated Route in `sdlc-<guid>`; Secret references for GitLab, OpenCode/Keycloak, AAP, and Lightwell; sync Jobs copy the shared AAP password and Nexus upstream credentials into the tenant namespace |
 | **ServiceNow mock** | Namespace `snow-<guid>`, Deployment + Service + edge Route; lightweight CRUD/UI stand-in for ServiceNow ITSM with comments/work-notes API. Default: ConfigMap-mounted app from `files/snow-mock/` on UBI Python (no Quay publish required). Override with `snow.image` for a published tag. Origin: [`redhat-ads-tech/snow-mock`](https://github.com/redhat-ads-tech/snow-mock). `SNOW_URL` / `SNOW_SVC_URL` are published on `tenant-integration`. |
 
 Integration URLs (`EDA_WEBHOOK_URL`, Nexus route, and so on) are rendered into ConfigMap `tenant-integration` in `lightwell-tenant-<guid>` — no separate `cluster-config` overlay.
@@ -110,26 +109,11 @@ sdlc:
     baseUrl: https://litellm.example.com/v1
     model: example-model-id
     existingSecret: opencode-llm  # Secret key: api_key
-  dashboard:
-    enabled: true
-    image: quay.io/bluesman/lightwell-demo-dashboard:v0.5.2
-    lightwell:
-      url: https://packages.redhat.com/lightwell/java/remediated/
 ```
 
-The dashboard does not load `.env.secrets` in the cluster or call LiteLLM. It
-queries Lightwell Maven metadata directly to show available builds, then fetches
-the selected JAR through Nexus. Nexus emits the EDA webhook; AAP, TPA, OpenCode,
-and GitLab perform the remaining stages. Nexus gets Lightwell credentials from
+Nexus gets Lightwell credentials from
 `nexus.lightwellNetwork.username/password` in protected Helm values or from
-`nexus.lightwellNetwork.existingSecret`. The chart copies that Secret to the
-dashboard namespace before the Deployment starts.
-
-The dashboard is **disabled by default** (`sdlc.dashboard.enabled: false`). Its
-credential-sync hook runs at sync-wave 3 and polls 10 minutes for the Lightwell
-Network Secret before failing; because it is a `Sync` hook it blocks waves 4-5
-(`eda-bootstrap`, `nexus-reconcile`) and fails the entire tenant sync. Set
-`sdlc.dashboard.enabled: true` only once `nexus.lightwellNetwork` is populated.
+`nexus.lightwellNetwork.existingSecret`.
 
 Argo Application helm values (only on the cluster / in AgnosticV, not committed):
 

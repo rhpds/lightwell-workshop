@@ -277,16 +277,6 @@ sdlc:
     # SCC + secret so the student can create a RenovateJob CR on demand from
     # the Showroom lab guide.
     enabled: true
-  dashboard:
-    # Off by default. The dashboard ships a credential-sync hook at sync-wave 3
-    # that polls 10 minutes for the Lightwell Network Secret and then fails,
-    # blocking later sync waves (nexus-reconcile) and failing the whole
-    # tenant sync. Enable only once nexus.lightwellNetwork is populated.
-    enabled: false
-    image: quay.io/bluesman/lightwell-demo-dashboard:v0.5.3
-    imagePullPolicy: IfNotPresent
-    lightwell:
-      url: https://packages.redhat.com/lightwell/java/remediated/
 
 # Lightwell remediation seed data (fixtures, signatures, provenance data)
 rhlwSeed:
