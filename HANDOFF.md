@@ -33,12 +33,6 @@ Last updated: 2026-12-23 (showroom rewrite, Snow lifecycle, DoS demo, label fix)
   version. RHLW advisories are correctly cleared. Needs TPA version comparator
   fix or VEX support. Noted in showroom content.
 
-- **Old opencode persistent instance.** The long-running `opencode` Sandbox CR
-  in `sdlc-{guid}` is no longer needed (adapt-plan uses per-run OpenShell
-  sandboxes). Can be removed by deleting `templates/sdlc/opencode.yaml` and
-  `opencode-ui-gate.yaml`, but need to verify nothing else references the
-  `opencode-llm` secret.
-
 ## Recently done
 
 - **Removed the long-running OpenCode server and the demo dashboard (23 Dec,
