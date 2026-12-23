@@ -113,8 +113,13 @@
     timeout: 30
   register: promo_merge
   changed_when: true
+  # When the promotion pipeline is still running GitLab schedules the merge
+  # (MWPS) and answers 200 with state "opened" plus
+  # merge_when_pipeline_succeeds: true — the merge lands once the pipeline
+  # passes, which the wait below polls for.
   failed_when: >-
-    promo_merge.json.state | default('') not in ['merged', 'merge_when_pipeline_succeeds']
+    promo_merge.json.state | default('') != 'merged'
+    and not (promo_merge.json.merge_when_pipeline_succeeds | default(false) | bool)
 
 - name: "PRO | Wait for the merge to land"
   ansible.builtin.uri:
