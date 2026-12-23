@@ -35,8 +35,12 @@ spec:
       value: https://server.tpa-{{ $guid }}.svc:443
     - name: maven-mirror-url
       value: http://nexus.lightwell-nexus-{{ $guid }}.svc:8081/repository/maven-public
-    - name: opencode-base-url
-      value: {{ include "bootstrap-tenant.opencodeBaseUrl" $ | quote }}
+    {{- /*
+      opencode-base-url dropped with the long-running Sandbox/opencode.
+      No .tekton pipeline in the app repos ever read this param, and the
+      human-facing path is now the Dev Spaces factory link that
+      build-pull-request.yaml posts on the MR.
+    */}}
     - name: sdlc-namespace
       value: {{ include "bootstrap-tenant.sdlcNamespace" $ | quote }}
     - name: snow-url

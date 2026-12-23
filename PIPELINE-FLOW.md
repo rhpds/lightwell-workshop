@@ -282,7 +282,6 @@ reconciles; `wait-for-argo` is what tells the incident the rollout finished.
 | Intake webhook | Route `lightwell-intake-{guid}` |
 | TPA (blast radius) | Queried by `lightwell-intake` (`TPA_URL` / OIDC); which app SBOMs contain the GAV |
 | MR / main CI | Same `build-{guid}` project; PaC PipelineRuns named from the app (`benefits-mgmt-app-*`, etc.) |
-| OpenCode (long-lived) | `Sandbox/opencode` in `sdlc-{guid}`; UI Route `opencode-ui-sdlc-{guid}` |
 | Adapt-plan plan/apply | PipelineRun `adapt-*` in `build-{guid}`; ephemeral `Sandbox/adapt-*` in `sdlc-{guid}` |
 | Adapt-plan comment gate | Route `adapt-plan-note-{guid}`; EventListener `adapt-plan-issue-note`; GitLab issue notes |
 | Dev Spaces (ADR-072) | CheCluster in `openshift-devspaces`; tenant workspaces in `devspaces-{guid}`; factory host `devspaces.{domain}` |

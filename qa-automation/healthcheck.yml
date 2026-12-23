@@ -68,10 +68,6 @@
       # (Route host attestation-viewer-{{ guid }}.{{ domain }})
       - name: Attestation viewer
         url: "https://attestation-viewer-{{ tenant_guid }}.{{ domain }}"
-      # bootstrap-tenant/templates/sdlc/opencode.yaml (Route `opencode-ui` in
-      # sdlc-{{ guid }}; host is OpenShift-assigned name-namespace form).
-      - name: OpenCode UI
-        url: "https://opencode-ui-sdlc-{{ tenant_guid }}.{{ domain }}"
   tasks:
     - name: Showroom content repository is checked out
       ansible.builtin.stat:

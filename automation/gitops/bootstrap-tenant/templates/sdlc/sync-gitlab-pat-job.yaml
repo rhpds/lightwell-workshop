@@ -42,9 +42,8 @@ spec:
                 --from-literal=token="${RAW}" \
                 --dry-run=client -o yaml | oc apply -f -
               echo "gitlab-root-pat ensured in ${SDLC_NS}"
-              # Sandbox controller recreates a deleted pod and the new pod
-              # reads gitlab-root-pat. There is no Deployment to roll.
-              if oc get pod -n "${SDLC_NS}" -l app=opencode --no-headers 2>/dev/null | grep -q .; then
-                oc delete pod -n "${SDLC_NS}" -l app=opencode --wait=false
-              fi
+              # No pod to bounce. This used to delete the long-running
+              # Sandbox/opencode pod so it would re-read gitlab-root-pat;
+              # that Sandbox is gone, and the per-run adapt-plan Sandboxes
+              # mount the Secret fresh at creation.
 {{- end }}
