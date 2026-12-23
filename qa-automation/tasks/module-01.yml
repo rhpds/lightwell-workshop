@@ -64,7 +64,7 @@
   loop_control:
     label: "{{ item.name }}"
 
-- name: "M1 | The three Acme applications are seeded in GitLab"
+- name: "M1 | Every Acme application is seeded in GitLab"
   ansible.builtin.assert:
     that:
       - project_ids | length == apps | length

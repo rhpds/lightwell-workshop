@@ -1,0 +1,643 @@
+---
+# Module 3, Exercise 2 — the org.json campaign, driven exactly as the attendee
+# drives it: publish the org.json rebuild, watch it ripple across the four
+# wire-transfer applications with mixed outcomes, merge the high-risk passing
+# app by hand, approve the remIQ plan for the failing app, approve the agent's
+# blocked network request in OpenShell, resume the agent run, and merge the
+# agent's fix. Finishes with the provenance, TPA, and ServiceNow assertions.
+#
+# The intake keys its PipelineRun name off the GAV+version, and the junction
+# jar requires the exact suffix 0.0.rhlw-00003, so this campaign can only run
+# once per tenant: a second publish does not start a new intake run. The guard
+# at the top fails fast with that explanation instead of hanging on the
+# "wait for MRs" polls.
+
+- name: "ORG | Fail fast if this campaign already ran on the tenant"
+  kubernetes.core.k8s_info:
+    api_version: tekton.dev/v1
+    kind: PipelineRun
+    namespace: "build-{{ tenant_guid }}"
+  register: org_intake_runs
+  changed_when: false
+
+- name: "ORG | This tenant has not run the campaign yet"
+  ansible.builtin.assert:
+    that:
+      - >-
+        org_intake_runs.resources | map(attribute='metadata.name')
+        | select('match', '^lw-intake-org-json-json-.*rhlw-00003') | list | length == 0
+    fail_msg: >-
+      An org.json intake run already exists on this tenant. The intake keys
+      its PipelineRun name off the GAV+version and the junction jar requires
+      exactly 20220320.0.0.rhlw-00003, so the campaign can only run once per
+      tenant. Order a fresh tenant to exercise it again.
+    quiet: true
+
+- name: "ORG | Publish the org.json remediation"
+  # The junction alias of publish-remediation.sh: fixed GAV and suffix, because
+  # the seed jar (and the agent's plan) are built for exactly
+  # 20220320.0.0.rhlw-00003. Same UTF-8 filter as Module 2/3: TPA advisory
+  # titles come back through this script's output.
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      filter=(iconv -f utf-8 -t utf-8 -c)
+      command -v iconv >/dev/null 2>&1 || filter=(python3 -c 'import sys; sys.stdout.buffer.write(sys.stdin.buffer.read().decode("utf-8", "replace").encode("utf-8"))')
+      {{ repo_path }}/remediation-helper/publish-remediation.sh \
+        org.json:json:20220320 0.0.rhlw-00003 "org.json nesting" CVE-2022-45688 2>&1 | "${filter[@]}"
+    executable: /bin/bash
+  environment:
+    GUID: "{{ tenant_guid }}"
+    KUBECONFIG: "{{ k8s_kubeconfig | default(omit) }}"
+  register: org_publish
+  changed_when: true
+
+- name: "ORG | Wait for the intake PipelineRun to succeed"
+  # The webhook fires the lightwell-intake pipeline; it computes the blast
+  # radius from TPA, opens a child ServiceNow incident and a one-shot Renovate
+  # job per affected application. Its name sanitizes the GAV+version
+  # (dots become dashes).
+  kubernetes.core.k8s_info:
+    api_version: tekton.dev/v1
+    kind: PipelineRun
+    namespace: "build-{{ tenant_guid }}"
+    name: "lw-intake-org-json-json-20220320-0-0-rhlw-00003"
+  register: org_intake
+  changed_when: false
+  until: >-
+    org_intake.resources | length > 0
+    and org_intake.resources[0].status.conditions
+    | selectattr('type', 'equalto', 'Succeeded') | list | length > 0
+  retries: 40
+  delay: 15
+  failed_when: >-
+    org_intake.resources | length == 0
+    or org_intake.resources[0].status.conditions
+    | selectattr('type', 'equalto', 'Succeeded') | list == []
+    or org_intake.resources[0].status.conditions
+    | selectattr('type', 'equalto', 'Succeeded') | map(attribute='status') | list == ['False']
+
+- name: "ORG | Record the merge requests that already exist"
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_url }}/api/v4/projects/{{ project_ids[item] }}/merge_requests?state=all&per_page=100
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    status_code: [200]
+    validate_certs: false
+    timeout: 20
+  register: org_mrs_before
+  changed_when: false
+  loop: "{{ org_apps }}"
+  loop_control:
+    label: "{{ item }}"
+
+- name: "ORG | Remember existing merge request ids"
+  ansible.builtin.set_fact:
+    org_seen_iids: >-
+      {{ org_mrs_before.results | map(attribute='json') | flatten
+         | map(attribute='iid') | map('int') | list }}
+
+- name: "ORG | Wait for Renovate to open an MR on each affected app"
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_url }}/api/v4/projects/{{ project_ids[item] }}/merge_requests?state=opened&per_page=50
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    status_code: [200]
+    validate_certs: false
+    timeout: 20
+  register: org_mrs
+  changed_when: false
+  until: >-
+    (
+      org_mrs.json
+      | selectattr('title', 'search', 'json')
+      | rejectattr('iid', 'in', org_seen_iids)
+      | list | length
+    ) > 0
+  retries: 80
+  delay: 15
+  loop: "{{ org_apps }}"
+  loop_control:
+    label: "{{ item }}"
+
+- name: "ORG | Record each application's MR"
+  ansible.builtin.set_fact:
+    org_mr: >-
+      {{ org_mr | default({}) | combine({
+           item: (org_mrs.results | selectattr('item', 'equalto', item) | first).json
+             | selectattr('title', 'search', 'json')
+             | rejectattr('iid', 'in', org_seen_iids) | first })
+         }}
+  loop: "{{ org_apps }}"
+
+- name: "ORG | The low-risk MRs carry the LOW risk class"
+  ansible.builtin.assert:
+    that:
+      - '"🟢 LOW" in org_mr[item].description'
+    fail_msg: >-
+      {{ item }} MR "{{ org_mr[item].title }}" does not carry 🟢 LOW.
+    quiet: true
+  loop: "{{ org_low_apps }}"
+
+- name: "ORG | The high-risk MRs carry the HIGH risk class"
+  ansible.builtin.assert:
+    that:
+      - '"🔴 HIGH" in org_mr[item].description'
+    fail_msg: >-
+      {{ item }} MR "{{ org_mr[item].title }}" does not carry 🔴 HIGH.
+    quiet: true
+  loop: "{{ org_high_apps }}"
+
+- name: "ORG | The low-risk MRs merge themselves"
+  # wire-transfer-audit and wire-transfer-notify are LOW: the policy
+  # auto-merges once the pipeline's checks pass, exactly like Module 3's
+  # auto path.
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_url }}/api/v4/projects/{{ project_ids[item] }}/merge_requests/{{ org_mr[item].iid }}
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    status_code: [200]
+    validate_certs: false
+    timeout: 20
+  register: org_low_merged
+  changed_when: false
+  until: org_low_merged.json.state == 'merged'
+  retries: 80
+  delay: 15
+  loop: "{{ org_low_apps }}"
+  loop_control:
+    label: "{{ item }}"
+
+- name: "ORG | Wait for the high-risk MR pipeline to go green"
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_url }}/api/v4/projects/{{ project_ids[item] }}/merge_requests/{{ org_mr[item].iid }}
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    status_code: [200]
+    validate_certs: false
+    timeout: 20
+  register: org_high_mr_now
+  changed_when: false
+  until: >-
+    (org_high_mr_now.json.head_pipeline.status | default('')) in ['success', 'failed']
+  retries: 80
+  delay: 15
+  loop: "{{ org_high_apps }}"
+  loop_control:
+    label: "{{ item }}"
+
+- name: "ORG | Merge the high-risk app that passed (wire-transfer-compliance)"
+  # Its tests pass; the policy holds it for a person, like Module 3's human
+  # path. wire-transfer-svc stays open: its pr-check fails on the recursion
+  # regression.
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_url }}/api/v4/projects/{{ project_ids['wire-transfer-compliance'] }}/merge_requests/{{ org_mr['wire-transfer-compliance'].iid }}
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    status_code: [200]
+    validate_certs: false
+    timeout: 20
+  register: org_comp_ready
+  changed_when: false
+  until: org_comp_ready.json.detailed_merge_status | default('') == 'mergeable'
+  retries: 40
+  delay: 15
+
+- name: "ORG | Merge it (what the attendee clicks)"
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_url }}/api/v4/projects/{{ project_ids['wire-transfer-compliance'] }}/merge_requests/{{ org_mr['wire-transfer-compliance'].iid }}/merge
+    method: PUT
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    status_code: [200, 201]
+    validate_certs: false
+    timeout: 30
+  register: org_comp_merge
+  changed_when: true
+  failed_when: >-
+    org_comp_merge.json.state | default('') != 'merged'
+    and not (org_comp_merge.json.merge_when_pipeline_succeeds | default(false) | bool)
+
+- name: "ORG | Wait for remIQ to open the plan issue for the failing app"
+  # The first pr-check regression spawns an async adapt-plan run in mode=plan,
+  # which writes a Proposal+Tasks issue labelled lightwell-adapt-plan into the
+  # app project, carrying a lightwell-adapt:<project>:<mr>: marker.
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_url }}/api/v4/projects/{{ project_ids['wire-transfer-svc'] }}/issues?state=opened&labels=lightwell-adapt-plan&per_page=20
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    status_code: [200]
+    validate_certs: false
+    timeout: 20
+  register: org_plan_issues
+  changed_when: false
+  until: >-
+    (
+      org_plan_issues.json
+      | selectattr('description', 'search', 'lightwell-adapt:' ~ 'acme-' ~ tenant_guid ~ '/wire-transfer-svc:' ~ org_mr['wire-transfer-svc'].iid)
+      | list | length
+    ) > 0
+  retries: 80
+  delay: 15
+
+- name: "ORG | Record the plan issue"
+  ansible.builtin.set_fact:
+    org_plan_issue: >-
+      {{ org_plan_issues.json
+         | selectattr('description', 'search', 'lightwell-adapt:' ~ 'acme-' ~ tenant_guid ~ '/wire-transfer-svc:' ~ org_mr['wire-transfer-svc'].iid)
+         | first }}
+
+- name: "ORG | The plan issue proposes the fix the module describes"
+  ansible.builtin.assert:
+    that:
+      - "'SwiftMessageParserIT' in org_plan_issue.description or 'depth' in org_plan_issue.description | lower"
+      - "'/approve-plan' in org_plan_issue.description"
+    fail_msg: >-
+      Plan issue #{{ org_plan_issue.iid }} does not describe the recursion
+      regression or the /approve-plan human gate.
+    quiet: true
+
+- name: "ORG | Approve the plan (the human gate, on the issue)"
+  # A note starting with /approve-plan on the plan issue triggers the
+  # adapt-plan-issue-note EventListener: PipelineRun mode=apply, run-id
+  # i<issue>-apply-<note id>.
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_url }}/api/v4/projects/{{ project_ids['wire-transfer-svc'] }}/issues/{{ org_plan_issue.iid }}/notes
+    method: POST
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    body_format: json
+    body:
+      body: "/approve-plan"
+    status_code: [201, 200]
+    validate_certs: false
+    timeout: 20
+  register: org_approve_note
+  changed_when: true
+
+- name: "ORG | Compute the adapt run id and sandbox name"
+  # Same derivation as the EventListener overlays and the pipeline script:
+  # run-id i<issue>-apply-<note id>; sandbox name adapt-<run-id> sanitized,
+  # or adapt-<sha1-13> when that exceeds 19 characters.
+  ansible.builtin.shell:
+    cmd: |
+      RUN_ID="i{{ org_plan_issue.iid }}-apply-{{ org_approve_note.json.id }}"
+      RAW="adapt-$RUN_ID"
+      DOC=$(echo "$RAW" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g' | cut -c1-46 | sed 's/-$//')
+      NAME=$DOC
+      [ ${#NAME} -le 19 ] || NAME="adapt-$(printf '%s' "$RUN_ID" | sha1sum | cut -c1-13)"
+      echo "RUN_ID=$RUN_ID"
+      echo "NAME=$NAME"
+  register: org_run_ids
+  changed_when: false
+
+- name: "ORG | Set the adapt run facts"
+  ansible.builtin.set_fact:
+    org_run_id: "{{ (org_run_ids.stdout | regex_findall('RUN_ID=(.*)')) | first }}"
+    org_sandbox: "{{ (org_run_ids.stdout | regex_findall('NAME=(.*)')) | first }}"
+
+- name: "ORG | Wait for the apply run to finish (agent blocked on the network rule)"
+  # The agent runs in an OpenShell sandbox with default-deny egress. Its
+  # registry.npmjs.org lookup is denied and proposed as a rule a person
+  # approves; the run then ends (its sandbox stopped, audit kept) with the
+  # pending rule.
+  kubernetes.core.k8s_info:
+    api_version: tekton.dev/v1
+    kind: PipelineRun
+    namespace: "build-{{ tenant_guid }}"
+    label_selectors:
+      - lightwell.flow=adapt-plan
+      - lightwell.adapt-mode=apply
+  register: org_apply_runs
+  changed_when: false
+  until: >-
+    org_apply_runs.resources | length > 0
+    and org_apply_runs.resources[0].status.conditions
+    | selectattr('type', 'equalto', 'Succeeded') | list | length > 0
+  retries: 80
+  delay: 15
+  failed_when: false
+
+- name: "ORG | Approve the agent's pending network rule (what the attendee clicks)"
+  # The OpenShell CLI talks to the gateway as the tenant's CI client (secret
+  # openshell-ci), scoped to this workspace. approve-all clears every pending
+  # proposal on the sandbox — here the single npmjs.org rule.
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: "e2e-openshell-approve-{{ org_sandbox }}"
+        namespace: "build-{{ tenant_guid }}"
+      spec:
+        backoffLimit: 2
+        template:
+          spec:
+            restartPolicy: Never
+            containers:
+              - name: approve
+                image: "image-registry.openshift-image-registry.svc:5000/openshell/openshell-cli:{{ openshell_cli_version }}"
+                command: [/bin/bash, -c]
+                args:
+                  - |
+                    set -euo pipefail
+                    cat /etc/pki/tls/certs/ca-bundle.crt /openshell/ca/ca.crt > /tmp/ca-bundle.pem
+                    export SSL_CERT_FILE=/tmp/ca-bundle.pem HOME=/tmp
+                    openshell gateway add "$OPENSHELL_ENDPOINT" --name lab \
+                      --oidc-issuer "$OPENSHELL_ISSUER" \
+                      --oidc-client-id "$OPENSHELL_CLIENT_ID" --oidc-audience openshell-api
+                    export OPENSHELL_GATEWAY=lab OPENSHELL_WORKSPACE="{{ tenant_guid }}"
+                    for i in $(seq 1 60); do
+                      rules=$(openshell rule get "{{ org_sandbox }}" --status pending 2>/dev/null || true)
+                      printf '%s' "$rules" | grep -q 'Status: pending' && break
+                      [ "$i" -lt 60 ] || { echo "ERROR: no pending rule on {{ org_sandbox }}" >&2; exit 7; }
+                      sleep 5
+                    done
+                    echo "$rules"
+                    openshell rule approve-all "{{ org_sandbox }}"
+                    echo APPROVED
+                env:
+                  - {name: OPENSHELL_ENDPOINT, valueFrom: {secretKeyRef: {name: openshell-ci, key: gateway}}}
+                  - {name: OPENSHELL_ISSUER, valueFrom: {secretKeyRef: {name: openshell-ci, key: issuer}}}
+                  - {name: OPENSHELL_CLIENT_ID, valueFrom: {secretKeyRef: {name: openshell-ci, key: client-id}}}
+                  - {name: OPENSHELL_OIDC_CLIENT_SECRET, valueFrom: {secretKeyRef: {name: openshell-ci, key: client-secret}}}
+                volumeMounts:
+                  - {name: ca, mountPath: /openshell/ca}
+            volumes:
+              - name: ca
+                configMap:
+                  name: openshell-ca
+  register: org_approve_job
+  changed_when: org_approve_job.changed
+
+- name: "ORG | Wait for the approval job to succeed"
+  kubernetes.core.k8s_info:
+    api_version: batch/v1
+    kind: Job
+    namespace: "build-{{ tenant_guid }}"
+    name: "e2e-openshell-approve-{{ org_sandbox }}"
+  register: org_approve_job_now
+  changed_when: false
+  until: >-
+    (org_approve_job_now.resources[0].status.succeeded | default(0)) > 0
+    or (org_approve_job_now.resources[0].status.failed | default(0)) > 0
+  retries: 60
+  delay: 10
+  failed_when: (org_approve_job_now.resources[0].status.succeeded | default(0)) | int == 0
+
+- name: "ORG | Resume the agent run (resume=true, same run id and sandbox)"
+  # The pipeline's own log line: approve the rules, "then resume this run".
+  # Re-running the adapt-plan pipeline with resume=true restarts the stopped
+  # sandbox and continues the saved OpenCode session, which pushes its fix
+  # onto the same merge request.
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: tekton.dev/v1
+      kind: PipelineRun
+      metadata:
+        name: "adapt-resume-e2e-{{ org_run_id | regex_replace('[^a-z0-9-]', '-') }}"
+        namespace: "build-{{ tenant_guid }}"
+        labels:
+          app: adapt-plan
+          lightwell.flow: adapt-plan
+          lightwell.adapt-mode: apply
+          lightwell.e2e: "true"
+      spec:
+        pipelineRef:
+          name: adapt-plan
+        serviceAccountName: pipeline
+        params:
+          - {name: bundle-json, value: "{}"}
+          - {name: run-id, value: "{{ org_run_id }}"}
+          - {name: mode, value: apply}
+          - {name: issue-iid, value: "{{ org_plan_issue.iid | string }}"}
+          - {name: comment-body, value: "e2e resume after rule approval"}
+          - {name: resume, value: "true"}
+  register: org_resume_run
+  changed_when: org_resume_run.changed
+
+- name: "ORG | Wait for the resumed agent run to succeed"
+  kubernetes.core.k8s_info:
+    apiVersion: tekton.dev/v1
+    kind: PipelineRun
+    namespace: "build-{{ tenant_guid }}"
+    name: "{{ org_resume_run.result.metadata.name | default(omit) }}"
+  register: org_resume_now
+  changed_when: false
+  until: >-
+    org_resume_now.resources | length > 0
+    and org_resume_now.resources[0].status.conditions
+    | selectattr('type', 'equalto', 'Succeeded') | list | length > 0
+    and org_resume_now.resources[0].status.conditions
+    | selectattr('type', 'equalto', 'Succeeded') | map(attribute='status') | list == ['True']
+  retries: 80
+  delay: 15
+  failed_when: >-
+    org_resume_now.resources | length == 0
+    or org_resume_now.resources[0].status.conditions
+    | selectattr('type', 'equalto', 'Succeeded') | map(attribute='status') | list == ['False']
+
+- name: "ORG | Wait for the agent's fix to re-run checks on the MR"
+  # The agent pushed a commit onto the same MR; PaC re-ran <app>-pr-check and
+  # report-validation turned the table green.
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_url }}/api/v4/projects/{{ project_ids['wire-transfer-svc'] }}/merge_requests/{{ org_mr['wire-transfer-svc'].iid }}
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    status_code: [200]
+    validate_certs: false
+    timeout: 20
+  register: org_svc_mr_now
+  changed_when: false
+  until: >-
+    org_svc_mr_now.json.sha != org_mr['wire-transfer-svc'].sha
+    and (org_svc_mr_now.json.head_pipeline.status | default('')) in ['success', 'failed']
+  retries: 80
+  delay: 15
+
+- name: "ORG | The agent's fix passed the checks"
+  ansible.builtin.assert:
+    that:
+      - org_svc_mr_now.json.head_pipeline.status | default('') == 'success'
+      - org_svc_mr_now.json.detailed_merge_status | default('') == 'mergeable'
+    fail_msg: >-
+      The agent's fix did not turn the wire-transfer-svc MR green:
+      pipeline={{ org_svc_mr_now.json.head_pipeline.status | default('none') }},
+      detailed_merge_status={{ org_svc_mr_now.json.detailed_merge_status | default('?') }}.
+    quiet: true
+
+- name: "ORG | Merge the agent's fix (what the attendee clicks)"
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_url }}/api/v4/projects/{{ project_ids['wire-transfer-svc'] }}/merge_requests/{{ org_mr['wire-transfer-svc'].iid }}/merge
+    method: PUT
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    status_code: [200, 201]
+    validate_certs: false
+    timeout: 30
+  register: org_svc_merge
+  changed_when: true
+  failed_when: >-
+    org_svc_merge.json.state | default('') != 'merged'
+    and not (org_svc_merge.json.merge_when_pipeline_succeeds | default(false) | bool)
+
+- name: "ORG | Promote all four wire-transfer applications to production"
+  # The module's "Promote All Apps to Production": merge each app's
+  # Conforma-gated promotion MR and wait for its PROD Application to be
+  # Healthy. The low-risk apps were merged a while ago, so their proposals
+  # are already waiting.
+  ansible.builtin.include_tasks: promotion.yml
+  vars:
+    promo_app: "{{ item }}"
+  loop: "{{ org_apps }}"
+
+- name: "ORG | The Conforma gate passed for the agent-fixed app"
+  # conforma.sh writes a CommitStatus per app; phase success means the
+  # promotion MR's ec validate image verified the signature, SLSA provenance,
+  # and SBOM of the image PROD runs.
+  kubernetes.core.k8s_info:
+    apiVersion: promoter.argoproj.io/v1alpha1
+    kind: CommitStatus
+    namespace: "build-{{ tenant_guid }}"
+    name: wire-transfer-svc-prod-conforma
+  register: org_conforma
+  changed_when: false
+  failed_when: >-
+    org_conforma.resources | length == 0
+    or org_conforma.resources[0].spec.phase | default('') != 'success'
+
+- name: "ORG | The built image carries SLSA provenance and dependency signatures"
+  # attestation-viewer lists the tenant's signed images (tags are commit
+  # shas); the attestations endpoint returns the Tekton Chains DSSE
+  # attestations with their Rekor log indices.
+  ansible.builtin.uri:
+    url: "https://attestation-viewer-{{ tenant_guid }}.{{ domain }}/api/images"
+    status_code: [200]
+    validate_certs: false
+    timeout: 30
+  register: org_images
+  changed_when: false
+
+- name: "ORG | Find the latest wire-transfer-svc image"
+  ansible.builtin.set_fact:
+    org_svc_digest: >-
+      {{ ((org_images.json | selectattr('repository', 'equalto', 'oci/wire-transfer-svc')) | list | first
+          | default({})).get('tags', [{}]) | sort(attribute='created') | last
+          | default({})).get('digest', '') }}
+
+- name: "ORG | The image has attestations"
+  ansible.builtin.assert:
+    that:
+      - org_svc_digest | length > 0
+    fail_msg: >-
+      No wire-transfer-svc image in the attestation viewer; the push build
+      never signed one.
+    quiet: true
+
+- name: "ORG | Fetch the attestations for that image"
+  ansible.builtin.uri:
+    url: >-
+      https://attestation-viewer-{{ tenant_guid }}.{{ domain }}/api/attestations/wire-transfer-svc/{{ org_svc_digest | replace('sha256:', '') }}
+    status_code: [200]
+    validate_certs: false
+    timeout: 30
+  register: org_attestations
+  changed_when: false
+
+- name: "ORG | Provenance and signatures are recorded in Rekor"
+  ansible.builtin.assert:
+    that:
+      - >-
+        org_attestations.json
+        | selectattr('predicateType', 'search', 'slsa.dev/provenance') | list | length > 0
+      - >-
+        org_attestations.json
+        | selectattr('predicateType', 'search', 'dependency-signatures') | list | length > 0
+      - >-
+        org_attestations.json
+        | map(attribute='verification.rekorLogIndex') | select('defined') | list | length > 0
+    fail_msg: >-
+      The wire-transfer-svc image lacks SLSA provenance or dependency
+      signatures, or the attestations carry no Rekor log index.
+    quiet: true
+
+- name: "ORG | Refresh the TPA token"
+  ansible.builtin.include_tasks: tpa-token.yml
+
+- name: "ORG | The remediated SBOM swapped the vulnerable org.json"
+  # TPA holds both builds; the newest SBOM must no longer contain the
+  # vulnerable 20220320 coordinate and must carry the .rhlw rebuild.
+  ansible.builtin.uri:
+    url: "{{ tpa_url }}/api/v3/sbom?q=name=wire-transfer-svc&sort=ingested:desc&limit=1"
+    headers:
+      Authorization: "Bearer {{ tpa_token }}"
+    status_code: [200]
+    validate_certs: false
+    timeout: 60
+  register: org_sbom
+  changed_when: false
+  until: (org_sbom.json | default({}, true)).get('items') | default([]) | length > 0
+  retries: 20
+  delay: 15
+
+- name: "ORG | Fetch the SBOM's org.json packages"
+  ansible.builtin.uri:
+    url: "{{ tpa_url }}/api/v3/sbom/{{ org_sbom.json.items[0].id }}/packages?q=json"
+    headers:
+      Authorization: "Bearer {{ tpa_token }}"
+    status_code: [200]
+    validate_certs: false
+    timeout: 60
+  register: org_packages
+  changed_when: false
+
+- name: "ORG | The vulnerable version is gone and the rebuild is in"
+  vars:
+    versions: >-
+      {{ (org_packages.json | default({}, true)).get('items', [])
+         | map(attribute='version') | list }}
+  ansible.builtin.assert:
+    that:
+      - "'20220320.0.0.rhlw-00003' in versions"
+      - >-
+        versions
+        | select('equalto', '20220320') | list | length == 0
+    fail_msg: >-
+      The remediated wire-transfer-svc SBOM still references org.json
+      20220320 or lacks 20220320.0.0.rhlw-00003. Found: {{ versions }}.
+    quiet: true
+
+- name: "ORG | The parent incident resolved once every child merged"
+  # The lifecycle bridge resolves each child when its Lightwell MR merges
+  # (ADR-099), and the parent when all children are resolved.
+  ansible.builtin.shell: |
+    curl -sk --max-time 40 '{{ snow_url }}/api/v1/incidents?cmdb_ci=json' | python3 -c '
+    import json, sys
+    d = json.load(sys.stdin)
+    r = d.get("result", d)
+    items = r if isinstance(r, list) else r.get("incidents", [])
+    parents = [i for i in items
+               if (i.get("caller_id") or "") == "lightwell-intake"
+               and "org.json" in (i.get("short_description") or "")]
+    print("COUNT", len(parents))
+    for p in parents:
+        print("PARENT", p.get("number"), p.get("state"))
+    '
+  register: org_snow_parent
+  changed_when: false
+  until: org_snow_parent.stdout is search('PARENT \S+ Resolved')
+  retries: 20
+  delay: 15
+  failed_when: not (org_snow_parent.stdout is search('COUNT [1-9]'))
