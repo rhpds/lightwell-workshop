@@ -234,7 +234,7 @@ attestationViewer:
 eagleeye:
   enabled: true
   repoURL: https://github.com/openshiftkraft/eagleeye.git
-  targetRevision: 27501598d492309b344c85925892e80a0d2a7908
+  targetRevision: b12773bacab1b3b48559d85313bbdabebdbd5198
   operatorInterval: 15s
   # shows the agent's OpenShell sandboxes and QA/PROD by GitOps Promoter when openshell.enabled and
   # gitopsPromoter.enabled are on
