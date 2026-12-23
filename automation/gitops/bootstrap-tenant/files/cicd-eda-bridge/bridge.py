@@ -350,6 +350,26 @@ def ensure_brief_on_ticket(number: str, file_name: str, content: str) -> None:
     )
 
 
+def snow_update(number: str, fields: dict[str, Any]) -> bool:
+    """PATCH arbitrary fields on a Snow incident."""
+    if not SNOW_URL or not number:
+        return False
+    code, _ = http_json("PATCH", f"{SNOW_URL}/api/v1/incidents/{number}", fields)
+    ok = code in (200, 201)
+    print(f"snow update {number}: HTTP {code}")
+    return ok
+
+
+def snow_get(number: str) -> dict[str, Any]:
+    """GET a Snow incident's fields."""
+    if not SNOW_URL or not number:
+        return {}
+    code, data = http_json("GET", f"{SNOW_URL}/api/v1/incidents/{number}")
+    if code == 200 and isinstance(data, dict):
+        return data.get("result", data)
+    return {}
+
+
 def snow_resolve(number: str, notes: str) -> bool:
     if not SNOW_URL or not number:
         return False
@@ -398,7 +418,7 @@ def _check_resolve_parent(snow_map: dict[str, Any]) -> None:
         return
     parent = str(snow_map.get("parent") or "")
     if parent and parent not in _resolved:
-        snow_resolve(parent, "All child remediations merged — parent resolved.")
+        snow_resolve(parent, "All child remediations running in PROD — parent resolved.")
         _resolved.add(parent)
 
 
@@ -529,12 +549,13 @@ def scan_merged_mrs() -> None:
             if child:
                 snow_comment(
                     child,
-                    f"GitLab MR !{iid} merged.\n{title}\n{mr.get('web_url') or ''}",
+                    f"**GitLab MR !{iid} merged** — {title}\n\n"
+                    f"- **MR:** {mr.get('web_url') or ''}",
                 )
                 if parent:
                     snow_comment(
                         parent,
-                        f"Child {child}: MR !{iid} merged for `{path}`.",
+                        f"Child {child}: MR !{iid} merged for `{path}`",
                     )
             if is_lightwell_renovate_mr(mr):
                 print(f"Lightwell MR merged for {path}")
@@ -544,13 +565,24 @@ def scan_merged_mrs() -> None:
                         ensure_brief_on_ticket(child, brief_name, brief_body)
                         if parent:
                             ensure_brief_on_ticket(parent, brief_name, brief_body)
-                    snow_resolve(
-                        child,
-                        f"Lightwell MR !{iid} merged for `{path}`.\n"
-                        f"{mr.get('web_url') or ''}",
-                    )
-                    _resolved.add(child)
-                    _check_resolve_parent(snow_map)
+                    merge_sha = mr.get("merge_commit_sha") or ""
+                    if merge_sha:
+                        snow_update(child, {"u_expected_image": merge_sha})
+                        snow_comment(
+                            child,
+                            f"**Lightwell MR !{iid} merged** for `{path}`\n\n"
+                            f"- **Expected image tag:** `{merge_sha[:12]}`\n"
+                            f"- **Status:** Build and promotion in progress\n"
+                            f"- **MR:** {mr.get('web_url') or ''}",
+                        )
+                        print(f"snow {child}: set u_expected_image={merge_sha[:12]}")
+                    else:
+                        snow_comment(
+                            child,
+                            f"**Lightwell MR !{iid} merged** for `{path}`\n\n"
+                            f"- **Status:** Build and promotion in progress\n"
+                            f"- **MR:** {mr.get('web_url') or ''}",
+                        )
             closed = close_plan_issues_for_project(path, int(iid))
             if closed:
                 print(f"closed {closed} plan issue(s) for {path}!{iid}")
@@ -674,6 +706,21 @@ def scan_pipelineruns() -> None:
         )
 
 
+def get_running_image_tag(app_name: str, namespace: str) -> str:
+    """Read the image tag from a running deployment in the app namespace."""
+    code, dep = k8s_request(
+        "GET",
+        f"/apis/apps/v1/namespaces/{namespace}/deployments/{app_name}",
+    )
+    if code != 200:
+        return ""
+    try:
+        image = dep["spec"]["template"]["spec"]["containers"][0]["image"]
+        return image.rsplit(":", 1)[-1] if ":" in image else ""
+    except (KeyError, IndexError):
+        return ""
+
+
 def app_health_sync(app: dict) -> tuple[str, str]:
     st = app.get("status") or {}
     health = ((st.get("health") or {}).get("status")) or ""
@@ -735,20 +782,46 @@ def scan_argo_app(ACME_APP: str, app_path: str = "") -> None:
         return
     revision = app_deploy_revision(app)
     signal_key = f"{sync}/{health}@{revision}"
+    is_prod = "-prod-" in ACME_APP
 
     anns = (app.get("metadata") or {}).get("annotations") or {}
+    ready_to_resolve = False
+    if is_prod and health == "Healthy":
+        sm = load_snow_map()
+        ap = app_path or ""
+        if not ap:
+            title = gitlab_commit_title(revision)
+            apps_found = _PROMOTE_RE.findall(title)
+            ps = [p for a in apps_found for p in APP_PATHS if p.endswith("/" + a)]
+            ap = ps[0] if ps else ""
+        if ap:
+            ch, _ = child_for_path(sm, ap)
+            if ch and ch not in _resolved:
+                ticket = snow_get(ch)
+                expected = ticket.get("u_expected_image") or ""
+                if expected:
+                    app_name = ap.rsplit("/", 1)[-1] if ap else ""
+                    running = get_running_image_tag(f"{app_name}-prod", f"user-{GUID}-app")
+                    ready_to_resolve = bool(running and running == expected)
     if signal_key in _deploy_signaled or anns.get(ANN_SNOW_DEPLOY) == signal_key:
-        _deploy_signaled.add(signal_key)
-        return
+        if not ready_to_resolve:
+            _deploy_signaled.add(signal_key)
+            return
 
     if not anns.get(ANN_SNOW_DEPLOY) and not anns.get(ANN_DEPLOY):
-        _deploy_signaled.add(signal_key)
+        if not is_prod:
+            _deploy_signaled.add(signal_key)
+            patch_annotation(
+                f"/apis/argoproj.io/v1alpha1/namespaces/{ARGO_NS}/applications/{ACME_APP}",
+                ANN_SNOW_DEPLOY,
+                signal_key,
+            )
+            return
         patch_annotation(
             f"/apis/argoproj.io/v1alpha1/namespaces/{ARGO_NS}/applications/{ACME_APP}",
             ANN_SNOW_DEPLOY,
             signal_key,
         )
-        return
 
     snow_map = load_snow_map()
     if app_path:
@@ -766,19 +839,46 @@ def scan_argo_app(ACME_APP: str, app_path: str = "") -> None:
         )
         return
 
+    app_ns = f"user-{GUID}-app"
+
     for path in paths:
         child, parent = child_for_path(snow_map, path)
         if child:
+            app_name = path.rsplit("/", 1)[-1] if path else ""
+            deploy_name = f"{app_name}-prod" if is_prod else f"{app_name}-qa"
+            running_tag = get_running_image_tag(deploy_name, app_ns) if is_prod else ""
+            image_line = f"\n- **Image tag:** `{running_tag[:12]}`" if running_tag else ""
             snow_comment(
                 child,
-                f"Argo deploy {sync}/{health} for `{path}`.\n"
-                f"Application: {ACME_APP} @ {revision[:12]}",
+                f"**Argo deploy {sync}/{health}** for `{path}`\n\n"
+                f"- **Application:** `{ACME_APP}`\n"
+                f"- **Deployment revision:** `{revision[:12]}`{image_line}",
             )
             if parent:
                 snow_comment(
                     parent,
                     f"Child {child}: deploy {health} for `{path}`.",
                 )
+            if is_prod and health == "Healthy" and child not in _resolved:
+                deploy_name = f"{app_name}-prod"
+                running_tag = get_running_image_tag(deploy_name, app_ns)
+                ticket = snow_get(child)
+                expected_tag = ticket.get("u_expected_image") or ""
+                if expected_tag and running_tag and running_tag == expected_tag:
+                    snow_resolve(
+                        child,
+                        f"**PROD deployment healthy** for `{path}`\n\n"
+                        f"- **Running image:** `{running_tag[:12]}`\n"
+                        f"- **Application:** `{ACME_APP}`",
+                    )
+                    _resolved.add(child)
+                    _check_resolve_parent(snow_map)
+                    print(f"snow {child}: resolved (PROD healthy, image {running_tag[:12]} matches)")
+                elif expected_tag:
+                    print(
+                        f"snow {child}: PROD healthy but image mismatch "
+                        f"(running={running_tag[:12]}, expected={expected_tag[:12]})"
+                    )
         if POST_EDA_EVENTS:
             post_eda(
                 {

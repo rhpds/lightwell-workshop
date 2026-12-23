@@ -79,6 +79,35 @@ subjects:
     namespace: {{ include "bootstrap-tenant.jobNamespace" . }}
 {{- end }}
 ---
+{{/* Read deployments in the app namespace to verify running image tags for Snow resolution. */}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cicd-eda-bridge-app-deployments-{{ .Values.guid }}
+  namespace: {{ .Values.username }}-app
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cicd-eda-bridge-app-deployments-{{ .Values.guid }}
+  namespace: {{ .Values.username }}-app
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: cicd-eda-bridge-app-deployments-{{ .Values.guid }}
+subjects:
+  - kind: ServiceAccount
+    name: cicd-eda-bridge
+    namespace: {{ include "bootstrap-tenant.jobNamespace" . }}
+---
 {{/* Delete intake RenovateJobs once a Lightwell MR is open (ADR-092). */}}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
