@@ -3,6 +3,7 @@
 
 # Antora build output
 www/
+build/
 .cache/
 
 # Node modules

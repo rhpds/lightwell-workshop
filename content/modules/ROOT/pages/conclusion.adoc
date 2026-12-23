@@ -46,10 +46,10 @@ Both approaches share the same build, sign, attest, and deploy pipeline. The dif
 
 Lightwell solves the sourcing problem: remediated, signed builds of open source components arrive automatically. But a remediated artifact in a repository is not a remediated application in production. The gap between "a patch exists" and "the patch is running in production with proof" is what this lab addressed.
 
-The Red Hat OpenShift closes that gap:
+The Red Hat OpenShift Platform closes that gap:
 
 * *TPA* answers "which of my apps are affected?" in seconds — from SBOM data, not manual investigation
-* *OpenShift Pipelines* builds, tests, signs, and promotes automatically — with dependency signature verification and SLSA provenance at every step
+* *OpenShift Pipelines* builds, tests, signs, and promotes automatically — with dependency signature verification and SLSA provenance at every step, provided by *Tekton Chains* (viewable through the Attestation Viewer for workshop purposes)
 * *Conforma* gates promotion between environments — no image reaches production without verified signatures, provenance, and an SBOM
 * *OpenShell* runs AI agents in a secure sandbox when the remediation requires application code changes — with default-deny egress, credential injection via providers, and full traceability via OpenTelemetry
 * *Argo CD + Argo Promoter* deploys through QA and production with gated promotion — humans approve production, the platform handles the rest
