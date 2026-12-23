@@ -7,37 +7,42 @@
 # agent's fix. Finishes with the provenance, TPA, and ServiceNow assertions.
 #
 # The intake keys its PipelineRun name off the GAV+version, and the junction
-# jar requires the exact suffix 0.0.rhlw-00003, so this campaign can only run
-# once per tenant: a second publish does not start a new intake run. The guard
-# at the top fails fast with that explanation instead of hanging on the
-# "wait for MRs" polls.
+# jar requires the exact suffix 0.0.rhlw-00003, so this campaign can only
+# start once per tenant: a second publish does not start a new intake run.
+# The campaign is therefore idempotent instead of guarded: when the intake
+# run already exists (a previous e2e attempt died mid-campaign, a flaky
+# cluster, an attendee half-way through), the publish is skipped and the run
+# resumes from the state the open merge requests are in.
 
-- name: "ORG | Fail fast if this campaign already ran on the tenant"
+- name: "ORG | Check whether the intake run already exists"
+  # The intake keys its PipelineRun name off the GAV+version (dots become
+  # dashes, slug is the artifactId), and the junction jar requires exactly
+  # 20220320.0.0.rhlw-00003, so a second publish would never start a new
+  # run. The campaign is therefore idempotent: if the run exists, skip the
+  # publish and resume from whatever state the earlier attempt reached.
   kubernetes.core.k8s_info:
     api_version: tekton.dev/v1
     kind: PipelineRun
     namespace: "build-{{ tenant_guid }}"
+    name: "lw-intake-json-20220320-0-0-rhlw-00003"
   register: org_intake_runs
   changed_when: false
+  failed_when: false
 
-- name: "ORG | This tenant has not run the campaign yet"
-  ansible.builtin.assert:
-    that:
-      - >-
-        org_intake_runs.resources | map(attribute='metadata.name')
-        | select('match', '^lw-intake-org-json-json-.*rhlw-00003') | list | length == 0
-    fail_msg: >-
-      An org.json intake run already exists on this tenant. The intake keys
-      its PipelineRun name off the GAV+version and the junction jar requires
-      exactly 20220320.0.0.rhlw-00003, so the campaign can only run once per
-      tenant. Order a fresh tenant to exercise it again.
-    quiet: true
+- name: "ORG | Set the campaign start state"
+  ansible.builtin.set_fact:
+    org_intake_done: >-
+      {{ org_intake_runs.resources | default([]) | length > 0
+         and org_intake_runs.resources[0].status.conditions
+         | selectattr('type', 'equalto', 'Succeeded')
+         | map(attribute='status') | list == ['True'] }}
 
 - name: "ORG | Publish the org.json remediation"
   # The junction alias of publish-remediation.sh: fixed GAV and suffix, because
   # the seed jar (and the agent's plan) are built for exactly
   # 20220320.0.0.rhlw-00003. Same UTF-8 filter as Module 2/3: TPA advisory
   # titles come back through this script's output.
+  when: not org_intake_done | bool
   ansible.builtin.shell:
     cmd: |
       set -o pipefail
@@ -52,16 +57,28 @@
   register: org_publish
   changed_when: true
 
+- name: "ORG | Fail fast if an earlier intake attempt failed"
+  when: org_intake_runs.resources | default([]) | length > 0
+  ansible.builtin.assert:
+    that:
+      - org_intake_done | bool
+    fail_msg: >-
+      The org.json intake run exists on this tenant but did not succeed.
+      The intake keys its PipelineRun name off the GAV+version, so the
+      campaign cannot be restarted on this tenant; order a fresh one.
+    quiet: true
+
 - name: "ORG | Wait for the intake PipelineRun to succeed"
   # The webhook fires the lightwell-intake pipeline; it computes the blast
   # radius from TPA, opens a child ServiceNow incident and a one-shot Renovate
   # job per affected application. Its name sanitizes the GAV+version
-  # (dots become dashes).
+  # (dots become dashes, slug is the artifactId).
+  when: not org_intake_done | bool
   kubernetes.core.k8s_info:
     api_version: tekton.dev/v1
     kind: PipelineRun
     namespace: "build-{{ tenant_guid }}"
-    name: "lw-intake-org-json-json-20220320-0-0-rhlw-00003"
+    name: "lw-intake-json-20220320-0-0-rhlw-00003"
   register: org_intake
   changed_when: false
   until: >-
@@ -77,28 +94,10 @@
     or org_intake.resources[0].status.conditions
     | selectattr('type', 'equalto', 'Succeeded') | map(attribute='status') | list == ['False']
 
-- name: "ORG | Record the merge requests that already exist"
-  ansible.builtin.uri:
-    url: >-
-      {{ gitlab_url }}/api/v4/projects/{{ project_ids[item] }}/merge_requests?state=all&per_page=100
-    headers:
-      PRIVATE-TOKEN: "{{ gitlab_token }}"
-    status_code: [200]
-    validate_certs: false
-    timeout: 20
-  register: org_mrs_before
-  changed_when: false
-  loop: "{{ org_apps }}"
-  loop_control:
-    label: "{{ item }}"
-
-- name: "ORG | Remember existing merge request ids"
-  ansible.builtin.set_fact:
-    org_seen_iids: >-
-      {{ org_mrs_before.results | map(attribute='json') | flatten
-         | map(attribute='iid') | map('int') | list }}
-
 - name: "ORG | Wait for Renovate to open an MR on each affected app"
+  # The campaign runs once per tenant (the intake dedupes), so any open
+  # org.json MR IS this campaign's MR — matching pre-existing ones makes a
+  # run that died mid-campaign resumable.
   ansible.builtin.uri:
     url: >-
       {{ gitlab_url }}/api/v4/projects/{{ project_ids[item] }}/merge_requests?state=opened&per_page=50
@@ -112,8 +111,7 @@
   until: >-
     (
       org_mrs.json
-      | selectattr('title', 'search', 'json')
-      | rejectattr('iid', 'in', org_seen_iids)
+      | selectattr('title', 'search', 'org[.]json')
       | list | length
     ) > 0
   retries: 80
@@ -127,8 +125,8 @@
     org_mr: >-
       {{ org_mr | default({}) | combine({
            item: (org_mrs.results | selectattr('item', 'equalto', item) | first).json
-             | selectattr('title', 'search', 'json')
-             | rejectattr('iid', 'in', org_seen_iids) | first })
+             | selectattr('title', 'search', 'org[.]json')
+             | first })
          }}
   loop: "{{ org_apps }}"
 
@@ -209,6 +207,8 @@
   delay: 15
 
 - name: "ORG | Merge it (what the attendee clicks)"
+  # Skip when a previous attempt already merged it.
+  when: org_comp_ready.json.state != 'merged'
   ansible.builtin.uri:
     url: >-
       {{ gitlab_url }}/api/v4/projects/{{ project_ids['wire-transfer-compliance'] }}/merge_requests/{{ org_mr['wire-transfer-compliance'].iid }}/merge
@@ -448,8 +448,10 @@
     | selectattr('type', 'equalto', 'Succeeded') | map(attribute='status') | list == ['False']
 
 - name: "ORG | Wait for the agent's fix to re-run checks on the MR"
-  # The agent pushed a commit onto the same MR; PaC re-ran <app>-pr-check and
-  # report-validation turned the table green.
+  # The agent pushes a commit onto the same MR; PaC re-runs <app>-pr-check
+  # and report-validation turns the table green. Waiting for the pipeline to
+  # flip to success (it starts as failed on the regression) instead of
+  # watching the sha keeps a resumed run working: the fix may already be in.
   ansible.builtin.uri:
     url: >-
       {{ gitlab_url }}/api/v4/projects/{{ project_ids['wire-transfer-svc'] }}/merge_requests/{{ org_mr['wire-transfer-svc'].iid }}
@@ -461,8 +463,11 @@
   register: org_svc_mr_now
   changed_when: false
   until: >-
-    org_svc_mr_now.json.sha != org_mr['wire-transfer-svc'].sha
-    and (org_svc_mr_now.json.head_pipeline.status | default('')) in ['success', 'failed']
+    (
+      (org_svc_mr_now.json.head_pipeline.status | default('')) in ['success', 'failed']
+      and org_svc_mr_now.json.sha != org_mr['wire-transfer-svc'].sha
+    )
+    or (org_svc_mr_now.json.head_pipeline.status | default('')) == 'success'
   retries: 80
   delay: 15
 
@@ -478,6 +483,8 @@
     quiet: true
 
 - name: "ORG | Merge the agent's fix (what the attendee clicks)"
+  # Skip when a previous attempt already merged it.
+  when: org_svc_mr_now.json.state != 'merged'
   ansible.builtin.uri:
     url: >-
       {{ gitlab_url }}/api/v4/projects/{{ project_ids['wire-transfer-svc'] }}/merge_requests/{{ org_mr['wire-transfer-svc'].iid }}/merge
