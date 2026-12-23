@@ -54,6 +54,8 @@ The color coding: [.underline]#red# = Red Hat products, [.underline]#yellow# = A
 
 *Trusted Artifact Signer (TAS)* — keyless image signing via Sigstore (Fulcio + Rekor). Every image built by Tekton is cryptographically signed. The Rekor transparency log proves what was signed, when, and by which pipeline.
 
+*Tekton Chains* - automatically generates SLSA attestations for every artifact being built, signs the artifact and its attestations using *TAS* keyless signing and stores these attestations as OCI Referrers alongside the artifact in *Nexus*
+
 *Argo CD* — GitOps deployment engine. Each application has a QA and a production environment. Argo Promoter controls gated promotion between them — an image moves to production only when it passes Conforma policy checks.
 
 *EagleEye* — a custom OpenShift plugin providing a unified remediation campaign dashboard. It is not part of OpenShift out of the box — think of it as a customer's custom extension that brings the agentic SDLC together in one view. Everything it shows comes from the standard platform components around it.

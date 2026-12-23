@@ -90,6 +90,32 @@ Red Hat and other vendors publish VEX documents for their products. Customers ca
 
 VEX is not directly demonstrated in this lab, but it is an important part of the broader supply chain story — it prevents SBOM data from drowning you in false positives.
 
+
+== SLSA Provenance and Attestations
+
+An *attestation* is a _signed_ statement about a software artifact. The most important type for supply chain security is *SLSA provenance*: a machine-readable record of the build process - how the artifact was built, what went into it, who (or what) signed it, which pipeline ran, what source was used, what parameters were set, and when it happened.
+
+In this lab, *Tekton Chains* (part of OpenShift Pipelines) automatically creates SLSA provenance attestations for every pipeline run. After each build, Chains signs the container image using keyless Sigstore (via the cluster's *Trusted Artifact Signer*) and attaches the signed provenance as an OCI referrer to the image in the registry. This happens without any action from the developer — the platform produces the evidence as a by-product of the build. 
+
+The use of *Trusted Artifact Signer* (Sigstore) eliminates the use of long-life private keys for signing, prone to stealing, rotation and key management issues. In addition, it provides an auditable, searchable record of the signing process in a tamper-proof Transparency Database, called *Rekor*
+
+As a Kubernetes controller, *Tekton Chains* is managed by the platform team and thus out of control of the pipeline owner, which in the case of embedded pipelines-as-code (PaC) is the development team that owns the git repository. This separation of concerns (attestation happens as "3rd party oversight") is a requirement of *"SLSA Level 3 Compliance"*. 
+
+These attestations are what *Conforma* (part of Trusted Artifact Signer) checks before allowing an image into production: a valid signature and SLSA provenance must be present, or promotion is blocked. You will see this in Modules 2 and 3.
+
+As a summary, our platform is SLSA Level 3 compliant (and thus are the generated build artifacts, as they include that signed, machine-readable proof of how and where they were built), because we have
+
+* build provenance 
+* that is signed  
+* the signing & attestation process is not part of the pipeline/build definition
+* Attestations contain all "material" (parameters and source locations) that went into the build 
+* Attestations contain all the steps and their results (artifacts, status, whatever was produced as step output) from the build process 
+
+If want to know more, refer to the https://slsa.dev/spec/v1.2/[SLSA Framework^] and its different https://slsa.dev/spec/v1.2/build-requirements[levels of Supply Chain Security guarantees^] 
+
+
+
+
 == The Traditional Patch Workflow — Why it Takes Weeks
 
 A CVE is published. Here is what usually happens next:

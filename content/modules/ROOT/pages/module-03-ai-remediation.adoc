@@ -174,6 +174,11 @@ Take a moment to review what the system did automatically. You do not need to cl
 . Click the *Change* link in the progress boxes to open the GitLab commit. This is the code diff — a `pom.xml` version bump only, no application code changed.
 . Click the *Build* link to open the `build-push-to-main` PipelineRun in the OpenShift Console. Note the provenance checks (dependency signature verification, attestation) and SBOM generation tasks — these are the same pipeline steps you saw in Module 2.
 
+. Open *EagleEye* → *SLSA Attestations* in the OpenShift Console (or use the *Attestations* Showroom tab). Select `oci/benefits-mgmt-app` and click its tag. The detail view shows the full attestation evidence for this build: 4 OCI referrers (2 SLSA Provenance attestations from Tekton Chains, 1 Dependency Signatures report, and 1 Cosign Signature). Click any entry to expand the JSON payload and see exactly what was recorded. Navigate to the "SLSA Provenance" and "Dependency Signatures" tab to explore the attestations in more detail (and verify their signature)
++
+image::m3-eagleeye-attestation-view.png["Attestation view of benefits-mgmt-app image",link=_images/m3-eagleeye-attestation-view.png,window=_images]
+
+
 === Confirm QA Is Patched and PROD Is Not
 
 Before promoting to production, verify that QA is running the patched code while PROD is still on the old version.
@@ -593,6 +598,9 @@ Scrolling down:
 
 * *6. Merged into main* — the merge commit, showing who merged it (the user)
 * *7. Build and sign* — the build pipeline run with the signed image hash and *Succeeded* status. The actor is `Platform: main pipeline, Tekton Chains` — the platform signed it, not a person.
+
+Click the green *signed* badge next to the image hash to open the SLSA Attestations detail page for this image. From there you can inspect the full provenance chain, verify the signatures with cosign, and browse the dependency signature report — the same signed attestations that Conforma checks before allowing promotion.
+
 * *Delivery* section — shows promotion through each environment:
 ** *QA*: promotion merged by GitOps Promoter (automatic), deployment confirmed with the `wire-transfer-svc` pod running
 ** *Promotion Gates*: between QA and PROD, the Conforma policy gate and ArgoCD health check both passed
@@ -623,6 +631,16 @@ image::m3-release-dashboard-conforma.png["Conforma policy gate results showing p
 +
 image::m3-release-dashboard-rekor.png["Rekor transparency log entries for the wire-transfer-svc image",link=_images/m3-release-dashboard-rekor.png,window=_images]
 
+// ---TODO---
+// Need to change the EagleEye link from the Shield above to link to a specific tag in attestation viewer
+[start=3]
+. Navigate to *EagleEye* → *SLSA Attestations* and select `oci/wire-transfer-svc`. Open its tag and switch to the *Dependency Signatures* tab. The verification summary shows which dependencies had valid PGP signatures from Maven Central, which were verified against Lightwell's Sigstore provenance, and which were missing signatures. This is the same data the `verify-dependency-signatures` and `attest-dependency-report` pipeline tasks produced — now attached to the image as a signed OCI attestation and browseable from EagleEye.
++
+
+image::m3-eagleeye-wiretransfer-depsig.png["Dependency Signatures as signed attestation for the wire-transfer-svc image",link=_images/m3-eagleeye-wiretransfer-depsig.png,window=_images]
+// 
+// ---TODO END end---
+
 This dashboard is what an operations team uses day-to-day: at a glance, what is running, is it healthy, what changed, and who approved it.
 
 == Summary
@@ -647,8 +665,9 @@ This workshop uses six applications because it is a multi-person lab environment
 
 === Additional Technologies Demonstrated
 
-* *remIQ* — static analysis that gives the AI agent a head start, reducing token spend
-* *Snow* — ITSM tracking from detection through deployment
-* *EagleEye* — unified campaign dashboard (custom OpenShift extension)
+* *remIQ* - static analysis that gives the AI agent a head start, reducing token spend
+* *Snow* - ITSM tracking from detection through deployment
+* *EagleEye* - unified campaign dashboard (custom OpenShift extension)
+* *Attestation Viewer* - attestations and signatures happen in the background, this custom app makes them viewable for the workshop
 
 Lightwell provided the remediated artifact. The Red Hat application platform made sure it reached production — built, tested, signed, attested, promoted, deployed, and tracked — in minutes instead of weeks.

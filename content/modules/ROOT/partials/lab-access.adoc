@@ -24,10 +24,13 @@ browser windows — the links are there if you prefer your own tab.
 | https://openshift-gitops-server-openshift-gitops.{openshift_cluster_ingress_domain}[Argo CD^]
 | `{user}` / `{password}` — via *Log in via OpenShift*
 
-| https://tpa-{guid}.{openshift_cluster_ingress_domain}[Trusted Profile Analyzer^]
+| https://tpa-{guid}.{openshift_cluster_ingress_domain}[Trusted Profile Analyzer^] - SBOMs, Vulnerabilities, Advisories
 | `{user}` / `{password}` (SSO)
 
 | https://snow-mock-snow-{guid}.{openshift_cluster_ingress_domain}[Snow^]
+| (no login required)
+
+| https://attestation-viewer-{guid}.{openshift_cluster_ingress_domain}[Attestation Viewer^] — OCI image referrers, SLSA provenance, dependency signatures
 | (no login required)
 |===
 

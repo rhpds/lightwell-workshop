@@ -320,6 +320,33 @@ image::m2-trusted-pgp-keys-configmap.png["The trusted keys ConfigMaps in the Ope
 NOTE: In this workshop, the pipeline only *reports* the result of signature verification — it does not fail the build. For example, some upstream artifacts on Maven Central do not have published public keys, and sometimes you have no choice if the upstream does not publish known good keys. In a production environment, you would want stricter controls to stop builds that fail verification. We will explore this in more depth in the next module.
 ====
 
+=== Viewing the Build Attestations
+
+The pipeline just built, signed, and attested a container image. You can see the evidence directly.
+
+. Open the *Attestations* tab in the Showroom tab bar (or navigate to *EagleEye* → *SLSA Attestations* in the OpenShift Console).
++
+image::m2-eagleeye-attestations-overview.png["The attestations overview",link=_images/m2-eagleeye-attestations-overview.png,window=_images]
++
+. Select `oci/report-generator-app` from the image list and click the tag row to open the detail view.
+. The *OCI Referrers* tab shows four entries attached to this image:
+** *SLSA Provenance* (×2) — one for the TaskRun (build-image), one for the PipelineRun, both signed by Tekton Chains
+** *Dependency Signatures* — the report from the `attest-dependency-report` pipeline task
+** *Cosign Signature* — the image signature from Tekton Chains
++
+image::m2-eagleeye-oci-referrers.png["The OCI referrers view for report-generator-app",link=_images/m2-eagleeye-oci-referrers.png,window=_images]
+Click any referrer row to expand it and see the full JSON payload — the in-toto statement (the `https://in-toto.io/Statement/v0.1` "envelope", linking to the artifact `subject`) and what it encapsulates (the `predicateType`).
++
+image::m2-eagleeye-oci-referrers-json-detail.png["The Attestation raw JSON",link=_images/m2-eagleeye-oci-referrers-json-detail.png,window=_images]
++
+. Switch to the *SLSA Provenance* tab. Click the grey *Unverified* pill next to the Signature field to trigger a live `cosign verify-attestation` check against the cluster's TAS instance. After a few seconds, the pill turns green — *Verified* — and a Rekor log index link appears.
++
+image::m2-eagleeye-slsa-detail.png["The SLSA Attestations",link=_images/m2-eagleeye-slsa-detail.png,window=_images]
+. Switch to the *Dependency Signatures* tab. The verification summary shows how many dependencies had valid PGP signatures (Maven Central) versus Sigstore provenance (Lightwell `.rhlw`). This is the same data the `verify-dependency-signatures` task produced, now attached to the image as a signed attestation.
++
+image::m2-eagleeye-depsig-detail.png["The custom Dependency Signatures Attestation",link=_images/m2-eagleeye-depsig-detail.png,window=_images]
+
+
 At this point, the application is remediated and the new container image is built, signed, and pushed to the registry. The pipeline commits the new image tag to the `acme-deployment` repository, which triggers the hydration and promotion flow — Argo CD deploys the patched application to QA automatically. Production promotion requires merging a separate promotion MR that only opens once the Conforma policy gate passes (image signature, SLSA provenance, SBOM). You will explore this promotion flow in depth in the next module, but let's get a sneak peek now.
 
 === Promoting to Production
@@ -339,6 +366,10 @@ image::m2-promotion-mr-pipeline-link.png["The promotion MR showing Pipeline pass
 image::m2-conforma-pipeline.png["The conforma step output showing signature and provenance checks passed",link=_images/m2-conforma-pipeline.png,window=_images]
 +
 These are the same checks that gate every production promotion in the next module. No image reaches production without passing them.
++
+
+NOTE: These are the same attestations stored as OCI referrers you just inspected in the Attestation Viewer — Conforma's `ec validate image` reads the signed attestations from the registry and evaluates them against policy. You can verify the same evidence yourself at any time.
+
 
 . Return to the merge request and click *Merge* to promote `report-generator-app` to production.
 
@@ -388,6 +419,8 @@ You have just completed the *Quick Win* path:
 . TPA confirms the vulnerabilities are resolved — the OSV advisories that flagged the old version no longer match the remediated build
 
 This is the lowest-effort way to start automating Lightwell remediations — no AI, no orchestration, no ticket management. The quick win path relies on your existing CI infrastructure: in this workshop that is OpenShift Pipelines (Tekton) with Tekton Chains for signing and attestation, which gives you SLSA Level 3 compliance out of the box. If your organization uses Jenkins, GitLab CI, or another build system, the Renovate-driven dependency bump still works — but capabilities like keyless signing, SLSA provenance, and SBOM generation depend on what your CI system supports. The OSV metadata published alongside every remediation means your existing security tooling (TPA, Grype, Trivy, or any OSV-compatible scanner) automatically recognizes the fix without manual CVE-to-patch mapping regardless of your CI system.
+
+NOTE: This exercise simulated the publication of a Lightwell remediation to demonstrate the basic principle. The dependency we chose — an older version of Apache Tomcat Embed Core — carries a large number of real CVEs (these vulnerabilities are genuine, not simulated). A single Lightwell backport fixed all of them at once. In real life, depending on the dependency and its vulnerabilities, this might be fixed individually and published as _`.rhlw-00001`_, _`.rhlw-00002`_, _`.rhlw-00003`_, etc - as they all pertain to the same dependency but are individual vulnerabilities. This also applies to the `org.apache.commons:commons-text` package in the next chapter. The `org.json:json` package backport in the next chapter is a *_real_* Lightwell backport remediation (with `.rhlw-00003`) and also carries the full signature and provenance. 
 
 === Tradeoffs
 
