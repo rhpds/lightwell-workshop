@@ -277,7 +277,7 @@
       changed_when: false
       until: >-
         (checluster.resources | default([]) | length > 0)
-        and (checluster.resources[0].status.chePhase | default('')) == 'Available'
+        and (checluster.resources[0].status.chePhase | default('')) in ['Available', 'Active']
       retries: 6
       delay: 10
 
