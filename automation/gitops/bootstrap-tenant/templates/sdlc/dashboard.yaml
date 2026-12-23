@@ -61,8 +61,14 @@ spec:
               value: {{ include "bootstrap-tenant.keycloakUrl" . | quote }}
             - name: LW_GITLAB_URL
               value: {{ include "bootstrap-tenant.gitlabHost" . | quote }}
-            - name: LW_OPENCODE_URL
-              value: {{ printf "https://opencode-ui-%s.%s" (include "bootstrap-tenant.sdlcNamespace" .) .Values.deployer.domain | quote }}
+            {{- /*
+              LW_OPENCODE_URL removed with the opencode-ui Route it pointed at.
+              NOTE: demo-dashboard's own image still has an "OpenCode" step that
+              falls back to a constructed opencode-ui-<ns> URL when this is
+              unset, so that step will show as unreachable. The dashboard is
+              off by default (sdlc.dashboard.enabled) and ships as a prebuilt
+              image, so fixing it is a separate change in demo-dashboard/.
+            */}}
             - name: LW_HELP_APP
               value: {{ include "bootstrap-tenant.demoProjectPath" . | quote }}
             - name: LW_HELP_APP_BRANCH

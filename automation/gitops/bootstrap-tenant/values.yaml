@@ -227,7 +227,6 @@ sdlc:
   opencodeImageName: sdlc-opencode
   opencodeImageTag: v2-main
   opencodeImagePullPolicy: IfNotPresent
-  opencodeBaseUrl: "" # default http://opencode.{sdlc.ns}.svc:4096
   # OpenCode tool permission: ask | allow | deny, or a per-tool map.
   # Must be "allow" for unattended agents (OpenCode default "ask" parks forever).
   opencodePermission: allow

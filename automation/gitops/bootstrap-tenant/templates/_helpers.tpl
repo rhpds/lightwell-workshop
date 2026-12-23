@@ -126,22 +126,14 @@ remediation fired nothing and the whole agentic path had no entry point.
 {{- .Values.sdlc.gitlabWebhookTargetUrl | default (include "bootstrap-tenant.intakeWebhookRouteUrl" .) -}}
 {{- end -}}
 
-{{- define "bootstrap-tenant.opencodeBaseUrl" -}}
-{{- if .Values.sdlc.opencodeBaseUrl -}}
-{{- .Values.sdlc.opencodeBaseUrl -}}
-{{- else -}}
-{{- printf "http://opencode.%s.svc.cluster.local:4096" (include "bootstrap-tenant.sdlcNamespace" .) -}}
-{{- end -}}
-{{- end -}}
-
-{{- /* Browser Route for OpenCode SPA (via ui-gate). Deep links: {url}/global/session/{id} */ -}}
-{{- define "bootstrap-tenant.opencodeUiUrl" -}}
-{{- if .Values.sdlc.opencodeUiUrl -}}
-{{- .Values.sdlc.opencodeUiUrl | trimSuffix "/" -}}
-{{- else -}}
-{{- printf "https://opencode-ui-%s.%s" (include "bootstrap-tenant.sdlcNamespace" .) .Values.deployer.domain -}}
-{{- end -}}
-{{- end -}}
+{{- /*
+  opencodeBaseUrl and opencodeUiUrl are deliberately gone. They addressed the
+  long-running Sandbox/opencode and its ui-gate Route, both removed: v2 runs
+  OpenCode per adapt-plan run (on 127.0.0.1 inside its own Sandbox) and inside
+  Dev Spaces. Nothing in-cluster needs a shared OpenCode address any more.
+  Do NOT remove bootstrap-tenant.opencodeImage -- the per-run Sandbox and the
+  Dev Spaces path both still use it.
+*/ -}}
 
 {{- /* OpenShift GitOps server Route (Argo CD UI). App deep link: {url}/applications/openshift-gitops/acme-apps-{guid} */ -}}
 {{- define "bootstrap-tenant.argoCdUrl" -}}

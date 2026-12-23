@@ -24,8 +24,13 @@ data:
   SDLC_NAMESPACE: {{ include "bootstrap-tenant.sdlcNamespace" . | quote }}
   SDLC_SANDBOX_NAMESPACE: {{ include "bootstrap-tenant.sandboxNamespace" . | quote }}
   EPHEMERAL_NS_PREFIX: {{ include "bootstrap-tenant.ephemeralNsPrefix" . | quote }}
-  OPENCODE_BASE_URL: {{ include "bootstrap-tenant.opencodeBaseUrl" . | quote }}
-  OPENCODE_UI_URL: {{ include "bootstrap-tenant.opencodeUiUrl" . | quote }}
+  {{- /*
+    OPENCODE_BASE_URL / OPENCODE_UI_URL are gone with the long-running
+    Sandbox/opencode. The only runtime reader was openshell/agent-stream.py,
+    which already defaults to http://127.0.0.1:4096 -- correct for both
+    remaining models, since OpenCode now runs inside the pod that drives it.
+    OPENCODE_SERVER_USERNAME stays: the per-run Sandboxes still set basic auth.
+  */}}
   OPENCODE_SERVER_USERNAME: {{ .Values.sdlc.opencodeServerUsername | quote }}
   NEXUS_URL: {{ include "bootstrap-tenant.nexusRouteUrl" . | quote }}
   SNOW_URL: {{ include "bootstrap-tenant.snowUrl" . | quote }}

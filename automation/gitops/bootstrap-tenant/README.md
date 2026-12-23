@@ -21,11 +21,11 @@ Chart **v0.5.3** provisions T1–T4 plus the **SDLC control plane** (OpenCode, E
 | **TPA seed** | `trustify-ui` client (direct access + SBOM scopes), per-tenant uploader, demo SBOM upload (`deploy-tpa.yml` parity) |
 | **EDA** | `eda-bootstrap` Job — project, decision env, activation `sdlc-remediation-<guid>`, Controller JTs (Start/Resume Orchestrator + worker JTs) |
 | **Automation Orchestrator** | Installed by **bootstrap-infra** (one shared instance). AO has **projects**, not AAP orgs — that is the isolation boundary. `ao-bootstrap` creates project `lightwell-{guid}`, grants the student `project-admin` only there, removes them from the built-in `users` group (so they never see the shared `default` project), and uses guid-scoped webhook paths. List APIs hide other tenants’ workflows. |
-| **OpenCode** | `Sandbox/opencode` + Service `opencode:4096` in `sdlc-<guid>`; SA `opencode` (verifier RBAC); `GITLAB_PAT` from Job **`sync-gitlab-pat`** → Secret `gitlab-root-pat` (the Job deletes the Sandbox pod so the new token is loaded); optional LLM via `opencode-llm` / `inject-env-secrets.sh`. When `sdlc.tracing.enabled`, the Sandbox exports OTLP to the cluster collector (`sdlc.tracing.endpoint`). Tempo itself is not in this chart. |
+| **OpenCode** | No long-running server. OpenCode runs **per adapt-plan run** in its own ephemeral `Sandbox/adapt-<run-id>` (ADR-070), and **inside Dev Spaces** for the human handoff. This chart still provides what both need: SA `opencode` (verifier RBAC), Secret `opencode-llm`, and `gitlab-root-pat` from Job **`sync-gitlab-pat`**. When `sdlc.tracing.enabled`, each run exports OTLP to the cluster collector (`sdlc.tracing.endpoint`). Tempo itself is not in this chart. |
 | **Demo dashboard** | Deployment + Service + authenticated Route in `sdlc-<guid>`; Secret references for GitLab, OpenCode/Keycloak, AAP, and Lightwell; sync Jobs copy the shared AAP password and Nexus upstream credentials into the tenant namespace |
 | **ServiceNow mock** | Namespace `snow-<guid>`, Deployment + Service + edge Route; lightweight CRUD/UI stand-in for ServiceNow ITSM with comments/work-notes API. Default: ConfigMap-mounted app from `files/snow-mock/` on UBI Python (no Quay publish required). Override with `snow.image` for a published tag. Origin: [`redhat-ads-tech/snow-mock`](https://github.com/redhat-ads-tech/snow-mock). `SNOW_URL` / `SNOW_SVC_URL` are published on `tenant-integration`. |
 
-Integration URLs (`EDA_WEBHOOK_URL`, `OPENCODE_BASE_URL`, Nexus route, and so on) are rendered into ConfigMap `tenant-integration` in `lightwell-tenant-<guid>` — no separate `cluster-config` overlay.
+Integration URLs (`EDA_WEBHOOK_URL`, Nexus route, and so on) are rendered into ConfigMap `tenant-integration` in `lightwell-tenant-<guid>` — no separate `cluster-config` overlay.
 
 ## Nexus URL
 
@@ -159,7 +159,7 @@ sdlc:
 | [`lw-sdlc-opencode`](../../../../lw-sdlc-opencode) | Rulebooks, playbooks, OpenCode agents/skills, container source (`github.com/rhpds/lw-sdlc-opencode`). Demo A: blast radius → help-app MR — see `docs/DEMO-A-SMOKE.md` |
 | **This chart** | All tenant + SDLC Kubernetes/GitOps (Helm only under `automation/gitops/bootstrap-*`) |
 
-Integration ConfigMap `tenant-integration` includes `REMEDIATION_APP_GITLAB_PATH` (default `lightwell/lw-demo-help-app-<guid>`), `TPA_SBOM_LABEL` (`sdlc-demo-<guid>`), `OPENCODE_BASE_URL`, and EDA SCM URL (`sdlc.scmUrl`).
+Integration ConfigMap `tenant-integration` includes `REMEDIATION_APP_GITLAB_PATH` (default `lightwell/lw-demo-help-app-<guid>`), `TPA_SBOM_LABEL` (`sdlc-demo-<guid>`), and EDA SCM URL (`sdlc.scmUrl`).
 
 **Help-app GitLab seed:** with `gitlab.helpAppSeed.enabled` (default `true`), Job `create-gitlab-tenant` clones `gitlab.helpAppSeed.sourceRepo` (default `https://github.com/sshaaf/lw-demo-help-app.git` at `sourceRef`, default `main`) and force-pushes that branch into the tenant GitLab project. No app sources are vendored in this chart.
 
