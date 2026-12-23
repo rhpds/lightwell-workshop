@@ -54,6 +54,9 @@
       - benefits-mgmt-app
       - wire-transfer-svc
       - report-generator-app
+      - wire-transfer-audit
+      - wire-transfer-notify
+      - wire-transfer-compliance
     routes:
       - name: Nexus
         url: "https://nexus-lightwell-nexus-{{ tenant_guid }}.{{ domain }}"
@@ -69,6 +72,22 @@
         url: "https://snow-mock-snow-{{ tenant_guid }}.{{ domain }}"
       - name: OpenShift console
         url: "https://console-openshift-console.{{ domain }}"
+    # Module 3, Exercise 2: the org.json campaign. The intake keys its
+    # PipelineRun name off the GAV+version and the junction jar requires the
+    # exact 0.0.rhlw-00003 suffix, so the campaign runs at most once per
+    # tenant (the guard in tasks/orgjson-campaign.yml fails fast on a rerun).
+    org_apps:
+      - wire-transfer-audit
+      - wire-transfer-notify
+      - wire-transfer-compliance
+      - wire-transfer-svc
+    org_low_apps:
+      - wire-transfer-audit
+      - wire-transfer-notify
+    org_high_apps:
+      - wire-transfer-compliance
+      - wire-transfer-svc
+    openshell_cli_version: "0.1.9"
     # The RenovateJob inline config from module-02-renovate.adoc. Built as a
     # dict and serialised with to_json so Renovate's own {{{newVersion}}}
     # templates are not mistaken for Jinja expressions (hence !unsafe).
@@ -119,3 +138,6 @@
 
     - name: "Module 3 — Full Automation: AI-Assisted Remediation"
       ansible.builtin.include_tasks: tasks/module-03.yml
+
+    - name: "Module 3, Exercise 2 — the org.json campaign and the adapt-plan loop"
+      ansible.builtin.include_tasks: tasks/orgjson-campaign.yml
