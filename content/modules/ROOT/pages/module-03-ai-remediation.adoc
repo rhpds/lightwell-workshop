@@ -683,6 +683,8 @@ image::m3-tpa-sbom-comparison-org-json.png["TPA showing wire-transfer SBOMs with
 Although the vulnerability count has gone down, the real proof is that TPA shows the new SBOM no longer contains the vulnerable library version — the original `org.json:json:20220320` is absent and the remediated `20220320.0.0.rhlw-00003` is present.
 ====
 
+NOTE: You may notice that some CVEs related to `org.json` (such as CVE-2023-5072) still appear in the remediated SBOM's vulnerability list. This is because TPA correlates advisories from multiple sources — the Lightwell RHLW advisories correctly mark the `.rhlw` version as fixed (and those are cleared), but upstream GitHub GHSA advisories specify the upstream fixed version (e.g. `20231013`) which is different from Lightwell's backport version (`20220320.0.0.rhlw-00003`). TPA cannot automatically reconcile these without VEX (Vulnerability Exploitability eXchange) data. This is a known characteristic of backport-based remediation and will be addressed in an upcoming TPA release with improved Lightwell version handling.
+
 === Confirm the Incidents Are Resolved
 
 . Switch to the *Snow* tab on the right (or https://snow-mock-snow-{guid}.{openshift_cluster_ingress_domain}[open in a new tab^]).
