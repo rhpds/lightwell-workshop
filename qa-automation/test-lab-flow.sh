@@ -560,13 +560,13 @@ printf '%s' "$inc" | jqp ";
 import sys
 d=json.load(sys.stdin); r=d.get('result',d)
 items=r if isinstance(r,list) else r.get('incidents',[])
-lw=[i for i in items if (i.get('created_by') or '')=='Lightwell AO']
+lw=[i for i in items if (i.get('caller_id') or '')=='lightwell-intake']
 print('COUNT', len(lw))
 for i in lw[:6]:
     print('ROW', i.get('number'), i.get('state'), (i.get('short_description') or '')[:64])
 " > ${TMP}/m3-snow.txt
 n="$(grep -c '^ROW' ${TMP}/m3-snow.txt || true)"
-(( n > 0 )) && ok "Lightwell AO raised ${n} incidents" || no "no incidents raised by Lightwell AO"
+(( n > 0 )) && ok "lightwell-intake raised ${n} incidents" || no "no incidents raised by lightwell-intake"
 grep '^ROW' ${TMP}/m3-snow.txt | while read -r _ num state rest; do info "$num  $state  $rest"; done
 
 if grep -q '\[unknown\]' ${TMP}/m3-snow.txt; then
