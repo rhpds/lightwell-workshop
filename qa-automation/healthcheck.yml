@@ -181,10 +181,16 @@
         timeout: 20
       register: gitlab_project
       changed_when: false
+      # All six Acme applications: the org.json campaign fans out to the
+      # four wire-transfer apps, so a missing seed breaks Module 3's second
+      # exercise, not Module 1's table.
       loop:
         - benefits-mgmt-app
         - wire-transfer-svc
         - report-generator-app
+        - wire-transfer-audit
+        - wire-transfer-notify
+        - wire-transfer-compliance
 
     - name: Read the Nexus admin password
       kubernetes.core.k8s_info:
@@ -211,9 +217,11 @@
       ansible.builtin.assert:
         that:
           - nexus_repos.json | selectattr('name', 'equalto', 'lightwell-remediated') | list | length == 1
+          - nexus_repos.json | selectattr('name', 'equalto', 'lightwell-validated') | list | length == 1
         fail_msg: >-
-          lightwell-remediated is missing from Nexus; Module 2 cannot see a
-          published remediation.
+          Nexus is missing lightwell-remediated (Module 2 cannot publish) or
+          lightwell-validated (the pipeline cannot stage a validated build).
+          Got: {{ nexus_repos.json | map(attribute='name') | select('search', 'lightwell') | list }}.
         quiet: true
 
     # ------------------------------------------------------------------
@@ -236,6 +244,7 @@
       loop:
         - lightwell-intake
         - adapt-plan
+        - hydrate-deployment
 
     # EventListener sinks. Hosts come from
     # templates/intake/intake.yaml (Route `lightwell-intake`, host
@@ -259,6 +268,11 @@
       loop:
         - "https://lightwell-intake-{{ tenant_guid }}.{{ domain }}"
         - "https://adapt-plan-note-{{ tenant_guid }}.{{ domain }}"
+        # templates/apps/hydration.yaml (Route `hydrate-deployment`, host
+        # hydrate-deployment-{{ guid }}.{{ domain }}): the push webhook that
+        # commits new image tags into acme-deployment, which the GitOps
+        # Promoter acts on.
+        - "https://hydrate-deployment-{{ tenant_guid }}.{{ domain }}"
 
     # ------------------------------------------------------------------
     # Dev Spaces (second-failure escalation from adapt-plan). CheCluster
@@ -319,6 +333,37 @@
              | selectattr('status', 'equalto', 'True') | list | length > 0)
       retries: 6
       delay: 10
+
+    # ------------------------------------------------------------------
+    # OpenShell CI access for the adapt-plan agent loop. The openshell-ci
+    # Secret (gateway/issuer/client-id/client-secret) and openshell-ca
+    # ConfigMap in build-{{ tenant_guid }} are written by the
+    # openshell-tenant-setup Job from bootstrap-tenant
+    # (templates/build/adapt-plan-openshell.yaml reads them for every
+    # adapt-plan run; the e2e's rule-approval Job does too).
+    - name: OpenShell CI credentials exist
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        namespace: "build-{{ tenant_guid }}"
+        name: openshell-ci
+      register: openshell_ci_secret
+      changed_when: false
+      failed_when: >-
+        (openshell_ci_secret.resources | default([]) | length == 0)
+        or (openshell_ci_secret.resources[0].data.gateway is not defined)
+
+    - name: OpenShell CA ConfigMap exists
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: ConfigMap
+        namespace: "build-{{ tenant_guid }}"
+        name: openshell-ca
+      register: openshell_ca_cm
+      changed_when: false
+      failed_when: >-
+        (openshell_ca_cm.resources | default([]) | length == 0)
+        or (openshell_ca_cm.resources[0].data['ca.crt'] is not defined)
 
     # ------------------------------------------------------------------
     # Acme app-of-apps. With apps.promotion off the tenant chart creates
