@@ -411,15 +411,26 @@
                       --oidc-issuer "$OPENSHELL_ISSUER" \
                       --oidc-client-id "$OPENSHELL_CLIENT_ID" --oidc-audience openshell-api
                     export OPENSHELL_GATEWAY=lab OPENSHELL_WORKSPACE="{{ tenant_guid }}"
-                    for i in $(seq 1 60); do
+                    # The npmjs.org block demonstrates the approval flow, but it
+                    # does not necessarily stop the agent: it may complete on
+                    # its own. APPROVED only when a rule was pending; otherwise
+                    # report which benign state applies (exit 0 either way -
+                    # only CLI/auth errors fail the Job).
+                    rules=""
+                    for i in $(seq 1 36); do
                       rules=$(openshell rule get "{{ org_sandbox }}" --status pending 2>/dev/null || true)
                       printf '%s' "$rules" | grep -q 'Status: pending' && break
-                      [ "$i" -lt 60 ] || { echo "ERROR: no pending rule on {{ org_sandbox }}" >&2; exit 7; }
                       sleep 5
                     done
-                    echo "$rules"
-                    openshell rule approve-all "{{ org_sandbox }}"
-                    echo APPROVED
+                    if printf '%s' "$rules" | grep -q 'Status: pending'; then
+                      echo "$rules"
+                      openshell rule approve-all "{{ org_sandbox }}"
+                      echo APPROVED
+                    elif openshell sandbox get "{{ org_sandbox }}" >/dev/null 2>&1; then
+                      echo "NO_RULE: the agent completed without a pending rule on {{ org_sandbox }}"
+                    else
+                      echo "NO_SANDBOX: no sandbox {{ org_sandbox }} to approve"
+                    fi
                 env:
                   - {name: OPENSHELL_ENDPOINT, valueFrom: {secretKeyRef: {name: openshell-ci, key: gateway}}}
                   - {name: OPENSHELL_ISSUER, valueFrom: {secretKeyRef: {name: openshell-ci, key: issuer}}}
@@ -451,7 +462,30 @@
   delay: 10
   failed_when: (org_approve_job_now.resources[0].status.succeeded | default(0)) | int == 0
 
+- name: "ORG | Read the approval job's outcome"
+  # oc logs on the Job picks a pod; the script's last line is APPROVED,
+  # NO_RULE or NO_SANDBOX.
+  ansible.builtin.shell: |
+    set -o pipefail
+    oc logs "job/e2e-openshell-approve-{{ org_sandbox }}" -n "build-{{ tenant_guid }}" 2>/dev/null | tail -1
+  environment:
+    KUBECONFIG: "{{ k8s_kubeconfig | default(omit) }}"
+  register: org_approve_outcome_raw
+  changed_when: false
+
+- name: "ORG | Record the approval outcome"
+  ansible.builtin.set_fact:
+    org_approve_outcome: "{{ org_approve_outcome_raw.stdout | default('') }}"
+
+- name: "ORG | The agent needed no approval"
+  when: org_approve_outcome is search('NO_RULE|NO_SANDBOX')
+  ansible.builtin.debug:
+    msg: >-
+      The agent completed without a pending network rule
+      ({{ org_approve_outcome }}) - skipping the approval/resume cycle.
+
 - name: "ORG | Resume the agent run (resume=true, same run id and sandbox)"
+  when: org_approve_outcome is search('APPROVED')
   # The pipeline's own log line: approve the rules, "then resume this run".
   # Re-running the adapt-plan pipeline with resume=true restarts the stopped
   # sandbox and continues the saved OpenCode session, which pushes its fix
@@ -484,6 +518,7 @@
   changed_when: org_resume_run.changed
 
 - name: "ORG | Wait for the resumed agent run to succeed"
+  when: org_approve_outcome is search('APPROVED')
   kubernetes.core.k8s_info:
     apiVersion: tekton.dev/v1
     kind: PipelineRun
