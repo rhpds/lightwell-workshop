@@ -753,8 +753,11 @@
     # Do not write org_sbom.json.items[0] — Jinja resolves dict.items to the
     # bound method before the key, so the lookup dies with "method object has
     # no element 0". Use .get() like the wait above, and guard emptiness.
+    # limit=1000: the endpoint's default page size is undocumented, and the
+    # q=json full-text search spans every string field — org.json must not
+    # fall off page one.
     url: >-
-      {{ tpa_url }}/api/v3/sbom/{{ ((org_sbom.json | default({}, true)).get('items', []) | list | first | default({})).get('id', '') }}/packages?q=json
+      {{ tpa_url }}/api/v3/sbom/{{ ((org_sbom.json | default({}, true)).get('items', []) | list | first | default({})).get('id', '') }}/packages?q=json&limit=1000
     headers:
       Authorization: "Bearer {{ tpa_token }}"
     status_code: [200]
@@ -765,9 +768,14 @@
 
 - name: "ORG | The vulnerable version is gone and the rebuild is in"
   vars:
+    # version is optional on the TPA SbomPackage (verified against the live
+    # tenant's OpenAPI spec); map(attribute='version') over a package missing
+    # it yields an Undefined entry that raises the moment the comparisons
+    # below touch it. select('defined') keeps only real versions, which also
+    # keeps the fail_msg renderable.
     versions: >-
       {{ (org_packages.json | default({}, true)).get('items', [])
-         | map(attribute='version') | list }}
+         | map(attribute='version') | select('defined') | list }}
   ansible.builtin.assert:
     that:
       - "'20220320.0.0.rhlw-00003' in versions"
