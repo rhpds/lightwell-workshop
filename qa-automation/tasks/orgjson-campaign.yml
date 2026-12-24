@@ -559,7 +559,7 @@
 - name: "ORG | Wait for the resumed agent run to succeed"
   when: org_approve_outcome is search('APPROVED')
   kubernetes.core.k8s_info:
-    apiVersion: tekton.dev/v1
+    api_version: tekton.dev/v1
     kind: PipelineRun
     namespace: "build-{{ tenant_guid }}"
     name: "{{ org_resume_run.result.metadata.name | default(omit) }}"
@@ -651,7 +651,7 @@
   # promotion MR's ec validate image verified the signature, SLSA provenance,
   # and SBOM of the image PROD runs.
   kubernetes.core.k8s_info:
-    apiVersion: promoter.argoproj.io/v1alpha1
+    api_version: promoter.argoproj.io/v1alpha1
     kind: CommitStatus
     namespace: "build-{{ tenant_guid }}"
     name: wire-transfer-svc-prod-conforma
