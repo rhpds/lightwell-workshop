@@ -61,71 +61,70 @@
   loop_control:
     label: "!{{ item.iid }} {{ item.title }}"
 
-- name: List adapt-plan issues left by earlier runs
+- name: Close only the stale adapt issues (their MR is not open)
   # The org.json campaign leaves remIQ plan issues behind (labels
   # lightwell-adapt-plan, lightwell-adapt-applied). A re-run's first-failure
   # junction keys off the ABSENCE of a linked adapt-applied issue, so stale
-  # issues change which path a new regression takes. Close them - but only
-  # when their linked MR is no longer open: a resumed campaign's plan
-  # issue must survive (its MR is still open). Unparseable markers still
-  # close.
-  # GitLab ANDs the labels parameter, so query each label separately.
-  ansible.builtin.uri:
-    url: >-
-      {{ gitlab_url }}/api/v4/projects/{{ project_ids[item[0]] }}/issues?state=opened&labels={{ item[1] }}&per_page=20
-    headers:
-      PRIVATE-TOKEN: "{{ gitlab_token }}"
-    status_code: [200]
-    validate_certs: false
-    timeout: 20
-  register: reset_adapt_issues
-  changed_when: false
-  loop: "{{ apps | product(['lightwell-adapt-plan', 'lightwell-adapt-applied']) | list }}"
-  loop_control:
-    label: "{{ item[0] }} ({{ item[1] }})"
-
-- name: Resolve the merge request each adapt issue belongs to
-  # An issue is only stale when its MR is no longer open. The agent embeds a
-  # marker lightwell-adapt:<project_path>:<mr_iid>: in the description; when
-  # that MR is still open (a resumed campaign), the issue must SURVIVE the
-  # reset - the campaign's plan-issue wait needs it. Unparseable markers fall
-  # back to closing (the original behaviour).
-  ansible.builtin.uri:
-    url: >-
-      {% set m = item.description | default('') | regex_findall('lightwell-adapt:([^:]+):([0-9]+):') %}
-      {{ gitlab_url }}/api/v4/projects/{{ ((m[0][0] if m else '') | urlencode) | replace('/', '%2F') }}/merge_requests/{{ m[0][1] if m else 0 }}
-    headers:
-      PRIVATE-TOKEN: "{{ gitlab_token }}"
-    status_code: [200, 404]
-    validate_certs: false
-    timeout: 20
-  register: reset_adapt_mr
-  changed_when: false
-  failed_when: false
-  loop: "{{ reset_adapt_issues.results | map(attribute='json') | flatten | unique | list }}"
-  loop_control:
-    label: "#{{ item.iid }}"
-
-- name: Close only the stale adapt issues (their MR is not open)
-  ansible.builtin.uri:
-    url: >-
-      {{ gitlab_url }}/api/v4/projects/{{ item.item.project_id }}/issues/{{ item.item.iid }}
-    method: PUT
-    headers:
-      PRIVATE-TOKEN: "{{ gitlab_token }}"
-    body_format: json
-    body:
-      state_event: close
-    status_code: [200]
-    validate_certs: false
-    timeout: 20
-  changed_when: true
-  when: >-
-    {% set m = item.item.description | default('') | regex_findall('lightwell-adapt:([^:]+):([0-9]+):') %}
-    {{ (not m) or (item.status == 404) or ((item.json.state | default('')) != 'opened') }}
-  loop: "{{ reset_adapt_mr.results }}"
-  loop_control:
-    label: "#{{ item.item.iid }} {{ item.item.title | truncate(50) }}"
+  # issues change which path a new regression takes. An issue is only stale
+  # when its linked MR is no longer open: the agent embeds a marker
+  # lightwell-adapt:<project_path>:<mr_iid>: in the description, and a
+  # resumed campaign's plan issue (its MR still open) must SURVIVE the reset
+  # - the campaign's plan-issue wait needs it. Unparseable markers and
+  # missing MRs still close (the original behaviour).
+  #
+  # Done in python, not Jinja: uri module results are unsafe strings, and
+  # Ansible refuses to template statement blocks ({% set %}) that consume
+  # them ("Templates and expressions must be defined by trusted sources").
+  ansible.builtin.shell: |
+    set -o pipefail
+    python3 - <<'PYEOF'
+    import json, os, re, urllib.request
+    GL = os.environ["GL_URL"]
+    TOKEN = os.environ["GL_TOKEN"]
+    projects = json.loads(os.environ["GL_PROJECTS"])
+    def api(path, method="GET", data=None):
+        req = urllib.request.Request(
+            GL + path,
+            headers={"PRIVATE-TOKEN": TOKEN, "Content-Type": "application/json"},
+            data=json.dumps(data).encode() if data else None,
+            method=method)
+        try:
+            return json.load(urllib.request.urlopen(req))
+        except urllib.error.HTTPError:
+            return None
+    closed = []
+    for app, pid in projects.items():
+        issues = []
+        for label in ("lightwell-adapt-plan", "lightwell-adapt-applied"):
+            issues += api(f"/api/v4/projects/{pid}/issues?state=opened&labels={label}&per_page=20") or []
+        seen = set()
+        for i in issues:
+            if i["iid"] in seen:
+                continue
+            seen.add(i["iid"])
+            m = re.search(r"lightwell-adapt:([^:]+):(\d+):", i.get("description") or "")
+            stale = True
+            if m:
+                path, iid = m.group(1), m.group(2)
+                mr = api(f"/api/v4/projects/{path.replace('/', '%2F')}/merge_requests/{iid}")
+                if mr and mr.get("state") == "opened":
+                    stale = False
+            if stale:
+                api(f"/api/v4/projects/{pid}/issues/{i['iid']}", "PUT", {"state_event": "close"})
+                closed.append(f"{app}#{i['iid']}")
+    print("CLOSED", json.dumps(closed) if closed else "none")
+    PYEOF
+  args:
+    executable: /bin/bash
+  environment:
+    GL_URL: "{{ gitlab_url }}"
+    GL_TOKEN: "{{ gitlab_token }}"
+    GL_PROJECTS: "{{ project_ids | to_json }}"
+  register: reset_adapt_close
+  changed_when: >-
+    reset_adapt_close.stdout is search("CLOSED \[") and
+    reset_adapt_close.stdout is not search("CLOSED \[\]")
+  no_log: true
 
 - name: List promotion MRs left by earlier runs
   ansible.builtin.uri:

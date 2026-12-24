@@ -390,14 +390,16 @@
       - lightwell.adapt-mode=apply
   register: org_apply_runs
   changed_when: false
+  # No {% set %} blocks: k8s_info results are unsafe strings, and Ansible
+  # refuses to template statement blocks that consume them.
   until: >-
-    {% set fresh = (org_apply_runs.resources | default([]))
-       | selectattr('metadata.creationTimestamp', 'defined')
-       | selectattr('metadata.creationTimestamp', 'ge', org_apply_cutoff)
-       | list %}
-    {{ fresh | length > 0
-       and (fresh | sort(attribute='metadata.creationTimestamp') | last).status.conditions
-         | default([]) | selectattr('type', 'equalto', 'Succeeded') | list | length > 0 }}
+    ((org_apply_runs.resources | default([]))
+     | selectattr('metadata.creationTimestamp', 'ge', org_apply_cutoff)
+     | list | length > 0)
+    and (((org_apply_runs.resources | default([]))
+     | selectattr('metadata.creationTimestamp', 'ge', org_apply_cutoff)
+     | sort(attribute='metadata.creationTimestamp') | list | last).status.conditions
+     | default([]) | selectattr('type', 'equalto', 'Succeeded') | list | length > 0)
   retries: 120
   delay: 15
   failed_when: false
