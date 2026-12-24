@@ -248,7 +248,7 @@
   # Skip when a previous attempt already merged it. Keyed off the MR record
   # from the wait above, not the skipped mergeable-wait's register: a skipped
   # task leaves a stub without .json.
-  when: org_mr['wire-transfer-compliance'].state != 'merged' '
+  when: org_mr['wire-transfer-compliance'].state != 'merged'
   ansible.builtin.uri:
     url: >-
       {{ gitlab_url }}/api/v4/projects/{{ project_ids['wire-transfer-compliance'] }}/merge_requests/{{ org_mr['wire-transfer-compliance'].iid }}/merge
