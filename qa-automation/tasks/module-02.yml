@@ -46,10 +46,10 @@
   register: m2_pom
   changed_when: false
 
-- name: "M2 | Read the Nexus metadata for jackson-databind"
+- name: "M2 | Read the Nexus metadata for tomcat-embed-core"
   ansible.builtin.uri:
     url: >-
-      https://{{ nexus_host }}/repository/lightwell-remediated/com/fasterxml/jackson/core/jackson-databind/maven-metadata.xml
+      https://{{ nexus_host }}/repository/lightwell-remediated/org/apache/tomcat/embed/tomcat-embed-core/maven-metadata.xml
     status_code: [200, 404]
     validate_certs: false
     timeout: 20
@@ -85,8 +85,8 @@
       filter=(iconv -f utf-8 -t utf-8 -c)
       command -v iconv >/dev/null 2>&1 || filter=(python3 -c 'import sys; sys.stdout.buffer.write(sys.stdin.buffer.read().decode("utf-8", "replace").encode("utf-8"))')
       {{ repo_path }}/remediation-helper/publish-remediation.sh \
-        com.fasterxml.jackson.core:jackson-databind:2.13.5 \
-        {{ m2_suffix }} "Jackson Databind" 2>&1 | "${filter[@]}"
+        org.apache.tomcat.embed:tomcat-embed-core:9.0.83 \
+        {{ m2_suffix }} "Apache Tomcat" 2>&1 | "${filter[@]}"
     executable: /bin/bash
   environment:
     GUID: "{{ tenant_guid }}"
@@ -124,7 +124,7 @@
   until: >-
     (
       m2_mrs.json
-      | selectattr('title', 'search', 'jackson-databind')
+      | selectattr('title', 'search', 'tomcat-embed-core')
       | rejectattr('iid', 'in', m2_seen_iids)
       | list | length
     ) > 0
@@ -136,7 +136,7 @@
     m2_mr: >-
       {{
         m2_mrs.json
-        | selectattr('title', 'search', 'jackson-databind')
+        | selectattr('title', 'search', 'tomcat-embed-core')
         | rejectattr('iid', 'in', m2_seen_iids)
         | first
       }}

@@ -5,8 +5,8 @@
 #   - "[Lightwell] ..." Renovate MRs on report-generator-app. Renovate updates
 #     an open one in place on the next publish, so "wait for a new MR" never
 #     sees a new iid.
-#   - "[LW] ..." agent MRs. Every Module 2 publish of jackson-databind also
-#     makes the agent open one on wire-transfer-svc, and nothing merges it.
+#   - "[LW] ..." agent MRs. Every publish whose blast radius reaches
+#     wire-transfer-svc makes the agent open one there, and nothing merges it.
 #     With several stacked up, the Module 3 needs_approval impact analysis
 #     hung (OpenCode session never went idle) and no MR was opened.
 #     The org.json campaign's Renovate MRs are deliberately EXCLUDED: the
