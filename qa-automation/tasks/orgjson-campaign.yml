@@ -750,7 +750,11 @@
 
 - name: "ORG | Fetch the SBOM's org.json packages"
   ansible.builtin.uri:
-    url: "{{ tpa_url }}/api/v3/sbom/{{ org_sbom.json.items[0].id }}/packages?q=json"
+    # Do not write org_sbom.json.items[0] — Jinja resolves dict.items to the
+    # bound method before the key, so the lookup dies with "method object has
+    # no element 0". Use .get() like the wait above, and guard emptiness.
+    url: >-
+      {{ tpa_url }}/api/v3/sbom/{{ ((org_sbom.json | default({}, true)).get('items', []) | list | first | default({})).get('id', '') }}/packages?q=json
     headers:
       Authorization: "Bearer {{ tpa_token }}"
     status_code: [200]
