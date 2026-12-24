@@ -270,7 +270,7 @@
   # app project, carrying a lightwell-adapt:<project>:<mr>: marker.
   ansible.builtin.uri:
     url: >-
-      {{ gitlab_url }}/api/v4/projects/{{ project_ids['wire-transfer-svc'] }}/issues?state=opened&labels=lightwell-adapt-plan&per_page=20
+      {{ gitlab_url }}/api/v4/projects/{{ project_ids['wire-transfer-svc'] }}/issues?state=all&labels=lightwell-adapt-plan&per_page=20
     headers:
       PRIVATE-TOKEN: "{{ gitlab_token }}"
     status_code: [200]
@@ -303,6 +303,25 @@
       Plan issue #{{ org_plan_issue.iid }} does not describe the recursion
       regression or the /approve-plan human gate.
     quiet: true
+
+- name: "ORG | Reopen the plan issue if an earlier attempt closed it"
+  # The reset closes leftover adapt-plan issues; a resumed campaign needs
+  # this one open for the attendee-shaped approve flow.
+  when: org_plan_issue.state != 'opened'
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_url }}/api/v4/projects/{{ project_ids['wire-transfer-svc'] }}/issues/{{ org_plan_issue.iid }}
+    method: PUT
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    body_format: json
+    body:
+      state_event: reopen
+    status_code: [200]
+    validate_certs: false
+    timeout: 20
+  register: org_plan_issue_reopened
+  changed_when: true
 
 - name: "ORG | Approve the plan (the human gate, on the issue)"
   # A note starting with /approve-plan on the plan issue triggers the
