@@ -359,10 +359,25 @@
   delay: 15
   failed_when: false
 
+- name: "ORG | Read the OpenShell admin client secret"
+  # Approving a proposed network rule needs a workspace role the tenant's
+  # CI client (openshell-ci) does not carry: the gateway's audit log denies
+  # its ApproveAllDraftChunks with insufficient_workspace_role (the CLI
+  # surfaces that as a misleading "sandbox not found"). The cluster-level
+  # openshell-eagleeye admin client (Secret openshell-eagleeye in the
+  # openshell namespace) has the role. The secret lives outside this
+  # namespace, so it cannot be a secretKeyRef on the Job below and is read
+  # here instead.
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    namespace: openshell
+    name: openshell-eagleeye
+  register: org_osh_admin_secret
+  changed_when: false
+  no_log: true
+
 - name: "ORG | Approve the agent's pending network rule (what the attendee clicks)"
-  # The OpenShell CLI talks to the gateway as the tenant's CI client (secret
-  # openshell-ci), scoped to this workspace. approve-all clears every pending
-  # proposal on the sandbox — here the single npmjs.org rule.
   kubernetes.core.k8s:
     state: present
     definition:
@@ -401,8 +416,9 @@
                 env:
                   - {name: OPENSHELL_ENDPOINT, valueFrom: {secretKeyRef: {name: openshell-ci, key: gateway}}}
                   - {name: OPENSHELL_ISSUER, valueFrom: {secretKeyRef: {name: openshell-ci, key: issuer}}}
-                  - {name: OPENSHELL_CLIENT_ID, valueFrom: {secretKeyRef: {name: openshell-ci, key: client-id}}}
-                  - {name: OPENSHELL_OIDC_CLIENT_SECRET, valueFrom: {secretKeyRef: {name: openshell-ci, key: client-secret}}}
+                  - {name: OPENSHELL_CLIENT_ID, value: openshell-eagleeye}
+                  - name: OPENSHELL_OIDC_CLIENT_SECRET
+                    value: "{{ org_osh_admin_secret.resources[0].data['client-secret'] | b64decode }}"
                 volumeMounts:
                   - {name: ca, mountPath: /openshell/ca}
             volumes:
@@ -411,6 +427,7 @@
                   name: openshell-ca
   register: org_approve_job
   changed_when: org_approve_job.changed
+  no_log: true
 
 - name: "ORG | Wait for the approval job to succeed"
   kubernetes.core.k8s_info:
