@@ -294,27 +294,12 @@
             | selectattr('status', 'equalto', 'True') | list | length == 0)
 
     # ------------------------------------------------------------------
-    # Agent Sandbox. The Sandbox CR name/namespace come from
-    # automation/gitops/bootstrap-tenant/templates/sdlc/opencode.yaml
-    # (Sandbox `opencode` in sdlc-{{ tenant_guid }}, CRD group
-    # agents.x-k8s.io/v1beta1). The Ready condition type is set by the
-    # upstream Agent Sandbox operator (installed by
-    # automation/gitops/cluster/agent-sandbox).
-    - name: OpenCode Sandbox exists and is Ready
-      kubernetes.core.k8s_info:
-        api_version: agents.x-k8s.io/v1beta1
-        kind: Sandbox
-        namespace: "sdlc-{{ tenant_guid }}"
-        name: opencode
-      register: sandbox
-      changed_when: false
-      until: >-
-        (sandbox.resources | default([]) | length > 0)
-        and (sandbox.resources[0].status.conditions | default([])
-             | selectattr('type', 'equalto', 'Ready')
-             | selectattr('status', 'equalto', 'True') | list | length > 0)
-      retries: 6
-      delay: 10
+    # The long-running OpenCode Sandbox CR (Sandbox `opencode` in
+    # sdlc-{{ tenant_guid }}) and the opencode-ui-gate route were removed
+    # from the tenant chart (ADR-107): adapt-plan now runs per-run OpenShell
+    # sandboxes, and nothing needs the static instance. Tenants provisioned
+    # before the change still carry the orphaned live resources; fresh ones
+    # never create them, so no check references them.
 
     # ------------------------------------------------------------------
     # Acme app-of-apps. With apps.promotion off the tenant chart creates
