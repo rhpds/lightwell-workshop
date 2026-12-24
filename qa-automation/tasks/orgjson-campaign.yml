@@ -355,6 +355,10 @@
       [ "$(printf %s "$NAME" | wc -c | tr -d ' ')" -le 19 ] || NAME="adapt-$(printf '%s' "$RUN_ID" | sha1sum | cut -c1-13)"
       echo "RUN_ID=$RUN_ID"
       echo "NAME=$NAME"
+      # GitLab returns created_at in the server's local timezone; PipelineRun
+      # creationTimestamps are UTC. Convert (GNU date understands ISO 8601
+      # offsets) so the cutoff compares against UTC strings.
+      echo "CUTOFF=$(date -u -d "{{ org_approve_note.json.created_at }}" +%Y-%m-%dT%H:%M:%S)"
   register: org_run_ids
   changed_when: false
 
@@ -362,16 +366,7 @@
   ansible.builtin.set_fact:
     org_run_id: "{{ (org_run_ids.stdout | regex_findall('RUN_ID=(.*)')) | first }}"
     org_sandbox: "{{ (org_run_ids.stdout | regex_findall('NAME=(.*)')) | first }}"
-
-- name: "ORG | Set the apply-run cutoff (the note's creation time)"
-  # Only PipelineRuns created after the /approve-plan note count: stale apply
-  # runs from earlier attempts match the same labels and would let the wait
-  # pass immediately.
-  ansible.builtin.set_fact:
-    org_apply_cutoff: >-
-      {{ org_approve_note.json.created_at
-         | regex_replace('[.].*$', '')
-         | regex_replace('[+]00:00$', '') }}
+    org_apply_cutoff: "{{ (org_run_ids.stdout | regex_findall('CUTOFF=(.*)')) | first }}"
 
 - name: "ORG | Wait for the apply run to finish (agent blocked on the network rule)"
   # The agent runs in an OpenShell sandbox with default-deny egress. Its
