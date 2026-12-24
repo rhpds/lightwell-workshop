@@ -22,6 +22,12 @@ spec:
           domain: {{ .Values.deployer.domain }}
         operator:
           interval: {{ .Values.eagleeye.operatorInterval }}
+          {{- /*
+            Overrides the upstream chart's 512Mi default, which OOMKills at
+            workshop scale. See the measurements in values.yaml.
+          */}}
+          resources:
+            {{- toYaml .Values.eagleeye.operatorResources | nindent 12 }}
         # the lab's own switches
         openshell:
           enabled: {{ .Values.openshell.enabled }}

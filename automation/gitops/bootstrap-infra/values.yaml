@@ -236,5 +236,35 @@ eagleeye:
   repoURL: https://github.com/openshiftkraft/eagleeye.git
   targetRevision: b12773bacab1b3b48559d85313bbdabebdbd5198
   operatorInterval: 15s
+  # The upstream chart defaults to limits {memory: 512Mi} / requests {64Mi}.
+  # That is sized for a handful of tenants and OOMKills on a workshop cluster:
+  # on n62gp with 10 tenants the operator CrashLoopBackOff'd with 8 restarts,
+  # reason=OOMKilled exit=137.
+  #
+  # Measured on that cluster after raising the ceiling to 2Gi to observe the
+  # real working set (7 minutes, 30s samples):
+  #   peak RSS 1286Mi, troughs ~900-980Mi, 0 restarts
+  # It is sizing, not a leak -- troughs stay flat, so each reconcile loop
+  # allocates and GC reclaims; the PEAK is what the limit has to cover.
+  #
+  # ~129Mi per tenant, so 12 tenants projects to ~1550Mi. 2Gi gives headroom
+  # over that. Do NOT set 1Gi: measured peak already exceeds 1024Mi at ten
+  # tenants, which is exactly the trap of sizing from a guess rather than a
+  # measurement.
+  #
+  # The request is raised off 64Mi to the observed trough so the scheduler
+  # reserves something realistic for a pod that genuinely holds ~1Gi.
+  #
+  # NO CPU LIMIT ON PURPOSE. The operator is bursty -- 4.4 to 9.5 cores across
+  # a reconcile cycle at 10 tenants (~0.95 core/tenant), one pod cluster-wide.
+  # Capping that converts a short spike into sustained throttling and slow
+  # reconciles, which is how the "slow reader namespace ... took=6.4s" and the
+  # client-side API throttling in its log get worse rather than better.
+  operatorResources:
+    requests:
+      cpu: 20m
+      memory: 1Gi
+    limits:
+      memory: 2Gi
   # shows the agent's OpenShell sandboxes and QA/PROD by GitOps Promoter when openshell.enabled and
   # gitopsPromoter.enabled are on
