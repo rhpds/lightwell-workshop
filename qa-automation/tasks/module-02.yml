@@ -72,6 +72,25 @@
         ) | max + 1
       ) }}
 
+# Recorded BEFORE the publish: if the intake/Renovate cycle opens the MR
+# quickly, a post-publish snapshot would put it in the exclusion list and
+# the "wait for a new MR" below would never see it.
+- name: "M2 | Record the merge requests that already exist"
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_url }}/api/v4/projects/{{ project_ids['report-generator-app'] }}/merge_requests?state=all&per_page=100
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    status_code: [200]
+    validate_certs: false
+    timeout: 20
+  register: m2_mrs_before
+  changed_when: false
+
+- name: "M2 | Remember existing merge request ids"
+  ansible.builtin.set_fact:
+    m2_seen_iids: "{{ m2_mrs_before.json | map(attribute='iid') | map('int') | list }}"
+
 - name: "M2 | Publish the Lightwell remediation"
   # ansible-core refuses a module result that contains a string it cannot
   # encode as UTF-8 ("Refusing to deserialize an invalid UTF8 string value"),
@@ -93,22 +112,6 @@
     KUBECONFIG: "{{ k8s_kubeconfig | default(omit) }}"
   register: m2_publish
   changed_when: true
-
-- name: "M2 | Record the merge requests that already exist"
-  ansible.builtin.uri:
-    url: >-
-      {{ gitlab_url }}/api/v4/projects/{{ project_ids['report-generator-app'] }}/merge_requests?state=all&per_page=100
-    headers:
-      PRIVATE-TOKEN: "{{ gitlab_token }}"
-    status_code: [200]
-    validate_certs: false
-    timeout: 20
-  register: m2_mrs_before
-  changed_when: false
-
-- name: "M2 | Remember existing merge request ids"
-  ansible.builtin.set_fact:
-    m2_seen_iids: "{{ m2_mrs_before.json | map(attribute='iid') | map('int') | list }}"
 
 - name: "M2 | Wait for Renovate to open a new Lightwell MR"
   ansible.builtin.uri:

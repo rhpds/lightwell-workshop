@@ -169,6 +169,39 @@
   loop_control:
     label: "{{ item }}"
 
+- name: "ORG | Give the policy time to (not) merge the high-risk apps"
+  ansible.builtin.pause:
+    seconds: 20
+
+- name: "ORG | The high-risk MRs are still open (not auto-merged)"
+  # wire-transfer-compliance and wire-transfer-svc are both HIGH /
+  # needs_approval: neither should auto-merge even when pipeline checks pass.
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_url }}/api/v4/projects/{{ project_ids[item] }}/merge_requests/{{ org_mr[item].iid }}
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_token }}"
+    status_code: [200]
+    validate_certs: false
+    timeout: 20
+  register: org_high_still_open
+  changed_when: false
+  loop: "{{ org_high_apps }}"
+  loop_control:
+    label: "{{ item }}"
+
+- name: "ORG | needs_approval / HIGH held — not auto-merged"
+  ansible.builtin.assert:
+    that:
+      - item.json.state == 'opened'
+    fail_msg: >-
+      {{ item.item }} MR !{{ org_mr[item.item].iid }} is {{ item.json.state }};
+      needs_approval / HIGH should have held it for a person.
+    quiet: true
+  loop: "{{ org_high_still_open.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
 - name: "ORG | Wait for the high-risk MR pipeline to go green"
   ansible.builtin.uri:
     url: >-
@@ -293,7 +326,7 @@
       RAW="adapt-$RUN_ID"
       DOC=$(echo "$RAW" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g' | cut -c1-46 | sed 's/-$//')
       NAME=$DOC
-      [ ${#NAME} -le 19 ] || NAME="adapt-$(printf '%s' "$RUN_ID" | sha1sum | cut -c1-13)"
+      [ "$(printf %s "$NAME" | wc -c | tr -d ' ')" -le 19 ] || NAME="adapt-$(printf '%s' "$RUN_ID" | sha1sum | cut -c1-13)"
       echo "RUN_ID=$RUN_ID"
       echo "NAME=$NAME"
   register: org_run_ids
