@@ -318,11 +318,11 @@ fi
 
 step "Module 2 — publish the Lightwell remediation  ('A New Lightwell Remediation Becomes Available')"
 rg_before="$(latest_mr report-generator-app)"
-M2SUF="$(next_suffix report-generator-app com.fasterxml.jackson.core jackson-databind)"
+M2SUF="$(next_suffix report-generator-app org.apache.tomcat.embed tomcat-embed-core)"
 if GUID="$GUID" "${REPO}/remediation-helper/publish-remediation.sh" \
-     com.fasterxml.jackson.core:jackson-databind:2.13.5 "$M2SUF" "Jackson Databind" \
+     org.apache.tomcat.embed:tomcat-embed-core:9.0.83 "$M2SUF" "Apache Tomcat" \
      >${TMP}/m2-publish.log 2>&1; then
-  ok "published jackson-databind 2.13.5.${M2SUF}"
+  ok "published tomcat-embed-core 9.0.83.${M2SUF}"
   grep -q 'advisories published' ${TMP}/m2-publish.log \
     && ok "OSV advisories published to TPA" \
     || no "no advisories published — 'Confirming the Vulnerability' needs them"
@@ -346,7 +346,7 @@ lw_mr() {
 import os
 seen=set(os.environ.get('SEEN','').split(','))
 ms=json.load(sys.stdin)
-hit=[m for m in ms if 'jackson-databind' in (m.get('title') or '') and str(m['iid']) not in seen]
+hit=[m for m in ms if 'tomcat-embed-core' in (m.get('title') or '') and str(m['iid']) not in seen]
 print(hit[0]['iid'] if hit else '')"
 }
 _rg_mr() { [[ -n "$(lw_mr)" ]]; }
@@ -375,7 +375,7 @@ if wait_for 1200 "Renovate polls on a 5-minute schedule" _rg_mr; then
     push_build_ok report-generator-app "$rg_merged_at" \
     && ok "push build succeeded" || no "no successful build after the Renovate merge"
 else
-  no "Renovate never opened an MR for jackson-databind"
+  no "Renovate never opened an MR for tomcat-embed-core"
   info "Renovate may still have opened unrelated bumps — those do not count."
   info "Check the job logs in user-${GUID}-renovate (schedule */5) and that"
   info "renovate.json extends the Lightwell preset in report-generator-app."
@@ -549,8 +549,10 @@ print('human review' if 'Requires human review before merge' in d else 'MISSING'
 
 $RUN_AUTO  && run_path auto  "org.apache.commons:commons-text:1.9" "Apache Commons Text" \
                              "benefits-mgmt-app" "🟢" "LOW"
-$RUN_HUMAN && run_path human "com.h2database:h2:1.4.200"           "H2 Database Engine" \
-                             "wire-transfer-svc" "🔴" "HIGH"
+# The v1 h2:1.4.200 high-risk path is gone from the v2 showroom; the
+# org.json campaign (qa-automation/tasks/orgjson-campaign.yml, driven by the
+# e2e) replaces it.
+$RUN_HUMAN && echo "note: human path removed - the org.json campaign replaces it"
 
 #############################################################################
 step "ServiceNow  (module: 'The Incident Opens Before the Change Does' / 'The Incident Closes Last')"
