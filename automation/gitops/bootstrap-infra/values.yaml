@@ -262,7 +262,20 @@ eagleeye:
   # client-side API throttling in its log get worse rather than better.
   operatorResources:
     requests:
-      cpu: 20m
+      # NOT the upstream 20m. Measured 4.4-9.5 cores on n62gp at 10 tenants,
+      # so a 20m request tells the scheduler this pod needs ~nothing, lets it
+      # pack other work onto the same node, and the operator then takes 9
+      # cores and starves its neighbours. Observed exactly that: the operator
+      # landed on ip-10-0-56-96, which sat at 70% CPU while four other nodes
+      # idled at 12-20% -- and Tekton build pods, which have NO requests at
+      # all, were competing on those same hot nodes.
+      #
+      # 2 is deliberately below the 4.2-core observed floor, not a guess at
+      # the peak: every sample here was taken during provisioning churn, and
+      # steady-state is unmeasured. Reserving 2 fixes the scheduling lie
+      # without permanently parking 9 cores the operator only needs in bursts.
+      # Revisit with a steady-state measurement on a settled cluster.
+      cpu: 2
       memory: 1Gi
     limits:
       memory: 2Gi
