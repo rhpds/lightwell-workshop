@@ -363,11 +363,24 @@
     org_run_id: "{{ (org_run_ids.stdout | regex_findall('RUN_ID=(.*)')) | first }}"
     org_sandbox: "{{ (org_run_ids.stdout | regex_findall('NAME=(.*)')) | first }}"
 
+- name: "ORG | Set the apply-run cutoff (the note's creation time)"
+  # Only PipelineRuns created after the /approve-plan note count: stale apply
+  # runs from earlier attempts match the same labels and would let the wait
+  # pass immediately.
+  ansible.builtin.set_fact:
+    org_apply_cutoff: >-
+      {{ org_approve_note.json.created_at
+         | regex_replace('[.].*$', '')
+         | regex_replace('[+]00:00$', '') }}
+
 - name: "ORG | Wait for the apply run to finish (agent blocked on the network rule)"
   # The agent runs in an OpenShell sandbox with default-deny egress. Its
   # registry.npmjs.org lookup is denied and proposed as a rule a person
   # approves; the run then ends (its sandbox stopped, audit kept) with the
-  # pending rule.
+  # pending rule. Waiting for the run to END before approving is essential:
+  # approving bumps the sandbox policy generation and kills the agent's live
+  # LLM tunnels, so a mid-run approval crashes the session (no state.env to
+  # resume).
   kubernetes.core.k8s_info:
     api_version: tekton.dev/v1
     kind: PipelineRun
@@ -378,10 +391,14 @@
   register: org_apply_runs
   changed_when: false
   until: >-
-    org_apply_runs.resources | length > 0
-    and org_apply_runs.resources[0].status.conditions
-    | selectattr('type', 'equalto', 'Succeeded') | list | length > 0
-  retries: 80
+    {% set fresh = (org_apply_runs.resources | default([]))
+       | selectattr('metadata.creationTimestamp', 'defined')
+       | selectattr('metadata.creationTimestamp', 'ge', org_apply_cutoff)
+       | list %}
+    {{ fresh | length > 0
+       and (fresh | sort(attribute='metadata.creationTimestamp') | last).status.conditions
+         | default([]) | selectattr('type', 'equalto', 'Succeeded') | list | length > 0 }}
+  retries: 120
   delay: 15
   failed_when: false
 
@@ -545,18 +562,22 @@
     name: "{{ org_resume_run.result.metadata.name | default(omit) }}"
   register: org_resume_now
   changed_when: false
+  # Guarded with default([]) throughout: a transient module failure leaves a
+  # register without .resources, and an unguarded until crashes instead of
+  # retrying (observed live).
   until: >-
-    org_resume_now.resources | length > 0
-    and org_resume_now.resources[0].status.conditions
+    (org_resume_now.resources | default([])) | length > 0
+    and (org_resume_now.resources[0].status.conditions | default([]))
     | selectattr('type', 'equalto', 'Succeeded') | list | length > 0
-    and org_resume_now.resources[0].status.conditions
+    and (org_resume_now.resources[0].status.conditions | default([]))
     | selectattr('type', 'equalto', 'Succeeded') | map(attribute='status') | list == ['True']
   retries: 80
   delay: 15
   failed_when: >-
-    org_resume_now.resources | length == 0
-    or org_resume_now.resources[0].status.conditions
-    | selectattr('type', 'equalto', 'Succeeded') | map(attribute='status') | list == ['False']
+    (org_resume_now.failed | default(false))
+    or ((org_resume_now.resources | default([])) | length > 0
+        and (org_resume_now.resources[0].status.conditions | default([]))
+        | selectattr('type', 'equalto', 'Succeeded') | map(attribute='status') | list == ['False'])
 
 - name: "ORG | Wait for the agent's fix to re-run checks on the MR"
   # The agent pushes a commit onto the same MR; PaC re-runs <app>-pr-check
