@@ -674,11 +674,18 @@
   changed_when: false
 
 - name: "ORG | Find the latest wire-transfer-svc image"
+  # Decomposed into two set_facts: the previous single expression had an
+  # unbalanced paren (a Jinja syntax error no earlier run reached, because
+  # every earlier run died before the tail; --syntax-check does not validate
+  # template expressions).
   ansible.builtin.set_fact:
-    org_svc_digest: >-
-      {{ ((org_images.json | selectattr('repository', 'equalto', 'oci/wire-transfer-svc')) | list | first
-          | default({})).get('tags', [{}]) | sort(attribute='created') | last
-          | default({})).get('digest', '') }}
+    org_svc_tags: >-
+      {{ ((org_images.json | selectattr('repository', 'equalto', 'oci/wire-transfer-svc') | list | first)
+          | default({})).tags | default([]) | sort(attribute='created') | list }}
+
+- name: "ORG | Record the newest image digest"
+  ansible.builtin.set_fact:
+    org_svc_digest: "{{ ((org_svc_tags | last) | default({})).get('digest', '') }}"
 
 - name: "ORG | The image has attestations"
   ansible.builtin.assert:
