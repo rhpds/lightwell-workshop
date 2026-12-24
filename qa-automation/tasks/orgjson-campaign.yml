@@ -95,12 +95,13 @@
     | selectattr('type', 'equalto', 'Succeeded') | map(attribute='status') | list == ['False']
 
 - name: "ORG | Wait for Renovate to open an MR on each affected app"
-  # The campaign runs once per tenant (the intake dedupes), so any open
-  # org.json MR IS this campaign's MR — matching pre-existing ones makes a
-  # run that died mid-campaign resumable.
+  # The campaign runs once per tenant (the intake dedupes), so any org.json
+  # MR IS this campaign's MR — matching pre-existing ones makes a run that
+  # died mid-campaign resumable. state=all: a resumed run finds some of
+  # them already merged by the earlier attempt.
   ansible.builtin.uri:
     url: >-
-      {{ gitlab_url }}/api/v4/projects/{{ project_ids[item] }}/merge_requests?state=opened&per_page=50
+      {{ gitlab_url }}/api/v4/projects/{{ project_ids[item] }}/merge_requests?state=all&per_page=50
     headers:
       PRIVATE-TOKEN: "{{ gitlab_token }}"
     status_code: [200]
@@ -193,11 +194,13 @@
 - name: "ORG | needs_approval / HIGH held — not auto-merged"
   ansible.builtin.assert:
     that:
-      - item.json.state == 'opened'
+      - item.json.state in ['opened', 'merged']
     fail_msg: >-
       {{ item.item }} MR !{{ org_mr[item.item].iid }} is {{ item.json.state }};
       needs_approval / HIGH should have held it for a person.
     quiet: true
+    # 'merged' is only reachable when an earlier attempt merged it, which
+    # itself required a person - the policy held.
   loop: "{{ org_high_still_open.results }}"
   loop_control:
     label: "{{ item.item }}"
@@ -224,7 +227,9 @@
 - name: "ORG | Merge the high-risk app that passed (wire-transfer-compliance)"
   # Its tests pass; the policy holds it for a person, like Module 3's human
   # path. wire-transfer-svc stays open: its pr-check fails on the recursion
-  # regression.
+  # regression. Skipped when an earlier attempt already merged it: a merged
+  # MR never reports itself mergeable again, so the wait would spin out.
+  when: org_mr['wire-transfer-compliance'].state != 'merged'
   ansible.builtin.uri:
     url: >-
       {{ gitlab_url }}/api/v4/projects/{{ project_ids['wire-transfer-compliance'] }}/merge_requests/{{ org_mr['wire-transfer-compliance'].iid }}
