@@ -73,6 +73,14 @@ spec:
               value: /tmp
             - name: ATTESTATION_VIEWER_COSIGN_BIN
               value: /shared/cosign
+            {{- if .Values.tpa.enabled }}
+            - name: ATTESTATION_VIEWER_TPA_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: oidc-cli
+                  key: client-secret
+                  optional: true
+            {{- end }}
           volumeMounts:
             - name: shared-bin
               mountPath: /shared
