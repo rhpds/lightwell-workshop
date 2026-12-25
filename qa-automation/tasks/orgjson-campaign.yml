@@ -608,13 +608,20 @@
   delay: 15
 
 - name: "ORG | The agent's fix passed the checks"
+  # The MR bookkeeping matches state=all so a resumed run finds MRs an
+  # earlier attempt already merged; a merged MR reports not_open, so
+  # mergeable is not the only pass state. Green pipeline + merged = the
+  # fix passed and was already landed. The merge task below skips merged.
   ansible.builtin.assert:
     that:
       - org_svc_mr_now.json.head_pipeline.status | default('') == 'success'
-      - org_svc_mr_now.json.detailed_merge_status | default('') == 'mergeable'
+      - >-
+        (org_svc_mr_now.json.state | default('')) == 'merged'
+        or org_svc_mr_now.json.detailed_merge_status | default('') == 'mergeable'
     fail_msg: >-
       The agent's fix did not turn the wire-transfer-svc MR green:
       pipeline={{ org_svc_mr_now.json.head_pipeline.status | default('none') }},
+      state={{ org_svc_mr_now.json.state | default('?') }},
       detailed_merge_status={{ org_svc_mr_now.json.detailed_merge_status | default('?') }}.
     quiet: true
 
