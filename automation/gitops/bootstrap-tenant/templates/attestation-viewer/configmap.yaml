@@ -12,4 +12,10 @@ data:
   ATTESTATION_VIEWER_REGISTRY_SCHEME: "https"
   ATTESTATION_VIEWER_COSIGN_TUF_MIRROR: "https://tuf-{{ $rhtasNs }}.{{ .Values.deployer.domain }}"
   ATTESTATION_VIEWER_REKOR_UI_URL: "https://rekor-search-ui-{{ $rhtasNs }}.{{ .Values.deployer.domain }}"
+  {{- if .Values.tpa.enabled }}
+  ATTESTATION_VIEWER_TPA_UI_URL: {{ include "bootstrap-tenant.tpaUrl" . | quote }}
+  ATTESTATION_VIEWER_TPA_API_URL: {{ include "bootstrap-tenant.tpaUrl" . | quote }}
+  ATTESTATION_VIEWER_TPA_KEYCLOAK_URL: {{ printf "%s/realms/%s" (include "bootstrap-tenant.keycloakUrl" .) .Values.keycloak.realm | quote }}
+  ATTESTATION_VIEWER_TPA_CLIENT_ID: {{ .Values.tpa.oidc.cliClientId | quote }}
+  {{- end }}
 {{- end }}
