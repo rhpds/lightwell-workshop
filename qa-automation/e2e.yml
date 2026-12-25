@@ -6,9 +6,13 @@
 #
 # This is a mutating test: it publishes remediations, opens and merges MRs,
 # and triggers builds. Run it against a disposable tenant, not one an attendee
-# is using. It is safe to re-run on the same tenant: tasks/reset.yml closes
+# is using. It is safe to RE-RUN on the same tenant: tasks/reset.yml closes
 # the "[LW]"/"[Lightwell]" MRs earlier runs left open and merges the promotion
 # MRs they left pending, and each run publishes a strictly newer rhlw suffix.
+# (For M2/M3. A tenant whose org.json CAMPAIGN already completed cannot
+# re-run it: the campaign does not re-publish, so no new wire-transfer
+# promotion proposals appear and the PRO waits time out. Re-run a fresh
+# seat for the campaign; see the promotion wait in tasks/promotion.yml.)
 # Every module that merges into an app repository also completes that app's
 # Conforma-gated promotion to PROD, exactly as the attendee does — otherwise
 # the PromotionStrategies stay Progressing and Module 1 fails on the next run.
