@@ -8,7 +8,7 @@ same change.
 - **HANDOFF.md** — short operational list (what’s done / next / gotchas).
 - **ADR.md** — why we chose it (context, decision, consequences).
 
-Last synced with HANDOFF: 2026-12-23 (ADR-110 DoS demo, ADR-109 label persistence, ADR-108 Snow lifecycle, ADR-107 showroom V2 rewrite)
+Last synced with HANDOFF: 2026-12-25 (ADR-111 SBOM attestation)
 
 ---
 
@@ -1330,3 +1330,13 @@ Copy and fill for each new decision:
 | **Context** | CVE-2022-45688 causes a StackOverflowError in org.json's JSONML/XML parsers via deeply nested input. The error is completely invisible at any Tomcat log level — the thread dies silently and returns an empty HTTP 500 response. This makes it a compelling security demonstration: the vulnerable code fails without any trace, while the patched code returns a controlled HTTP 400 with an error message. |
 | **Decision** | Added `SwiftParseServlet` to `wire-transfer-svc` exposing `/api/swift/parse` endpoint. Showroom module 3 includes before/after exercises using Python scripts (not bash, to avoid job control noise in Showroom terminal). Depth 10000 reliably triggers StackOverflowError on production Tomcat. The "before" exercise shows the silent failure (empty response, no logs). The "after" exercise shows the controlled rejection with a clear error message after Lightwell remediation. |
 | **Consequences** | Demonstrates real-world security impact beyond version bumping. SwiftParseServlet needs to be pushed to upstream `redhat-ads-tech/wire-transfer-svc` v2-main (committed locally, not yet pushed). Python scripts avoid bash background process noise. The 16-hop correspondent banking policy narrative provides domain context for the XML depth parameter. |
+
+## ADR-111 — CycloneDX SBOM attestation on container images
+
+| Field | Content |
+|-------|---------|
+| **Date** | 2026-12-25 |
+| **Title** | Attest the CycloneDX SBOM to the container image using cosign |
+| **Context** | The build pipeline generates a CycloneDX SBOM and uploads it to TPA, but the SBOM is not cryptographically bound to the image. A consumer cannot verify that a given SBOM was actually produced for a given image without trusting the TPA upload path. The in-toto attestation framework defines first-class predicate types for SBOMs (`https://cyclonedx.org/bom` for CycloneDX, `https://spdx.dev/Document` for SPDX), and cosign supports them natively via `--type cyclonedx`. The deprecated `cosign attach sbom` uploads an unsigned blob; `cosign attest --type cyclonedx` wraps the SBOM in a signed DSSE/in-toto envelope with a Rekor transparency log entry. |
+| **Decision** | Refactored the inline `generate-upload-sbom` taskSpec in `build-push-to-main.yaml` into a standalone Task (`generate-upload-attest-sbom.yaml`) in all 6 Acme app repos. Added a fourth step (`attest-sbom`) that runs `cosign attest --type cyclonedx` with keyless signing via the cluster's TAS (Fulcio + Rekor), using a projected SA token (audience `trusted-artifact-signer`). The attestation is attached as an OCI 1.1 referrer (not legacy cosign tags). The SBOM content in the attestation is byte-identical to what was uploaded to TPA, enabling sha256-based correlation: the attestation-viewer can compute `sha256(<sbom bytes>)` and deep-link into TPA at `/sboms/sha256:<hex>`. Cosign wraps the SBOM under `predicate.Data` (CosignPredicate wrapper, sigstore/cosign#2126) rather than directly under `predicate` — a known divergence accepted by tooling. The `DOCKER_CONFIG` path in the attest step uses `/tmp/docker-config` (not `/tekton/home/.docker`) because the openjdk-17 image runs as a non-root UID. |
+| **Consequences** | Each image now carries 5 OCI referrers: Tekton Chains SLSA provenance (×2: TaskRun + PipelineRun), cosign image signature, dependency signature report attestation, and CycloneDX SBOM attestation. The attestation-viewer needs a label mapping for `cyclonedx.org/bom` → "SBOM (CycloneDX)" to avoid the "Sigstore Bundle" fallback (fix applied to `ReferrerList.tsx` and `AttestationService.java`). TPA deep-linking from the attestation-viewer uses `sha256:` lookup — verified working on both API (`GET /api/v3/sbom/sha256:<hex>`) and UI (`/sboms/sha256:<hex>`). `document_id` lookup does not work (404). Merged to `v2-main` on all 6 upstream GitHub repos. |

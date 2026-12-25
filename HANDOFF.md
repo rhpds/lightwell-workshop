@@ -8,7 +8,7 @@ Architectural decisions that back these items live in [ADR.md](ADR.md). **Always
 update ADR.md in the same change** when you add, change, or close a Handoff item
 that implies a decision (Handoff = list; ADR = context / decision / consequences).
 
-Last updated: 2026-12-23 (showroom rewrite, Snow lifecycle, DoS demo, label fix)
+Last updated: 2026-12-25 (SBOM attestation, publish-remediation POM fix, CVE typos)
 
 ## Where the pieces live
 
@@ -34,6 +34,33 @@ Last updated: 2026-12-23 (showroom rewrite, Snow lifecycle, DoS demo, label fix)
   fix or VEX support. Noted in showroom content.
 
 ## Recently done
+
+- **CycloneDX SBOM attestation on container images (25 Dec, ADR-111).**
+  Refactored the inline `generate-upload-sbom` taskSpec into a standalone
+  Task (`generate-upload-attest-sbom.yaml`) in all 6 Acme app repos. Added
+  a fourth step (`attest-sbom`) that runs `cosign attest --type cyclonedx`
+  with keyless TAS signing. The attestation is attached as an OCI 1.1
+  referrer with predicateType `https://cyclonedx.org/bom`. Each image now
+  carries 5 referrers (2× SLSA provenance, cosign signature, dependency
+  signatures, SBOM). The attestation-viewer `ReferrerList.tsx` and
+  `AttestationService.java` updated to show "SBOM (CycloneDX)" instead of
+  the "Sigstore Bundle" fallback. TPA deep-linking uses `sha256:` lookup
+  (verified on both API and UI). Tested on clusters tms27 (p7fnz) and
+  5jcqx (2h5bb). Merged to `v2-main` on all 6 upstream GitHub repos.
+  → [ADR-111](ADR.md#adr-111--cyclonedx-sbom-attestation-on-container-images)
+
+- **publish-remediation.sh POM dependency fix (21 Dec).** The fallback POM
+  generation path (used when rhlw-seed lacks the artifact) only carried
+  licenses — compile-scoped dependencies were dropped. Caused
+  `tomcat-annotations-api` to disappear from the SBOM (277 vs 278
+  packages). Now extracts non-test/provided/system dependencies from the
+  upstream POM. PR: rhpds/lightwell-workshop#43.
+
+- **GHSA advisory split for CVE-2022-45688 (21 Dec).** Split the
+  org.json:json range in GHSA-3vqj-43w4-2q58 so TPA recognizes
+  `20220320.0.0.rhlw-00003` as fixed. Without the split, wire-transfer-*
+  apps showed identical vuln counts before and after remediation.
+  Pushed to `redhat-ads-tech/lb1815-vuln-seed`.
 
 - **Removed the long-running OpenCode server and the demo dashboard (23 Dec,
   ADR-107).** `Sandbox/opencode` + Service `opencode:4096` + `opencode-ui-gate`
