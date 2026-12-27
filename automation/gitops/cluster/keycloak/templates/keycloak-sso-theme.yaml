@@ -1,0 +1,199 @@
+{{- if .Values.theme.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-theme-properties
+  namespace: keycloak
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+data:
+  theme.properties: |
+    parent={{ .Values.theme.parent }}
+    import=common/keycloak
+    styles=css/styles.css css/custom.css
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-theme-css
+  namespace: keycloak
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+data:
+  custom.css: |
+    body#keycloak-bg {
+      background: linear-gradient(
+          rgba(0, 0, 0, {{ .Values.theme.overlayOpacity }}),
+          rgba(0, 0, 0, {{ .Values.theme.overlayOpacity }})
+        ),
+        url("../img/custom-bg.jpg") no-repeat center center fixed !important;
+      background-size: cover !important;
+    }
+binaryData:
+  custom-bg.jpg: {{ .Files.Get "files/sso-bg.jpg" | b64enc }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: keycloak-theme-setup
+  namespace: openshift-gitops
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: keycloak-theme-setup
+  namespace: keycloak
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["keycloak-initial-admin"]
+    verbs: ["get"]
+  - apiGroups: ["k8s.keycloak.org"]
+    resources: ["keycloaks"]
+    resourceNames: ["keycloak"]
+    verbs: ["get", "patch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: keycloak-theme-setup
+  namespace: keycloak
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+subjects:
+  - kind: ServiceAccount
+    name: keycloak-theme-setup
+    namespace: openshift-gitops
+roleRef:
+  kind: Role
+  name: keycloak-theme-setup
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: keycloak-theme-setup
+  namespace: openshift-gitops
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 5
+  template:
+    spec:
+      serviceAccountName: keycloak-theme-setup
+      restartPolicy: OnFailure
+      containers:
+        - name: setup
+          image: {{ .Values.jobAnsibleImage }}
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              REALM="sso"
+              THEME_NAME="{{ .Values.theme.name }}"
+              DISPLAY_NAME="Lightwell Patch to Production Workshop"
+              SSO_URL="https://keycloak.keycloak.svc:8443"
+
+              # ---- Patch Keycloak CR with theme volume mounts ----
+              echo "--- Reading current Keycloak CR ---"
+              CURRENT=$(oc get keycloak keycloak -n keycloak -o json)
+
+              # Check if theme mounts are already present
+              HAS_THEME=$(echo "${CURRENT}" | python3 -c "
+              import json, sys
+              cr = json.load(sys.stdin)
+              vols = cr.get('spec',{}).get('unsupported',{}).get('podTemplate',{}).get('spec',{}).get('volumes',[])
+              print('yes' if any(v.get('name') == 'theme-properties' for v in vols) else 'no')
+              " 2>/dev/null || echo "no")
+
+              if [ "${HAS_THEME}" = "no" ]; then
+                echo "--- Patching Keycloak CR with custom theme mounts ---"
+                oc patch keycloak keycloak -n keycloak --type merge -p '{
+                  "spec": {
+                    "additionalOptions": [
+                      {"name": "spi-theme-cache-themes", "value": "false"}
+                    ],
+                    "unsupported": {
+                      "podTemplate": {
+                        "spec": {
+                          "containers": [{
+                            "volumeMounts": [
+                              {"name": "theme-properties", "mountPath": "/opt/keycloak/themes/'"${THEME_NAME}"'/login/theme.properties", "subPath": "theme.properties"},
+                              {"name": "theme-css", "mountPath": "/opt/keycloak/themes/'"${THEME_NAME}"'/login/resources/css/custom.css", "subPath": "custom.css"},
+                              {"name": "theme-css", "mountPath": "/opt/keycloak/themes/'"${THEME_NAME}"'/login/resources/img/custom-bg.jpg", "subPath": "custom-bg.jpg"}
+                            ]
+                          }],
+                          "volumes": [
+                            {"name": "theme-properties", "configMap": {"name": "keycloak-theme-properties"}},
+                            {"name": "theme-css", "configMap": {"name": "keycloak-theme-css"}}
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }'
+
+                echo "--- Waiting for Keycloak to restart ---"
+                sleep 10
+                for i in $(seq 1 60); do
+                  READY=$(oc get pods -n keycloak -l app=keycloak -o jsonpath='{.items[0].status.containerStatuses[0].ready}' 2>/dev/null || echo "false")
+                  if [ "${READY}" = "true" ]; then
+                    echo "  Keycloak pod ready"
+                    break
+                  fi
+                  echo "  Waiting (${i}/60)..."
+                  sleep 5
+                done
+              else
+                echo "--- Theme mounts already present, skipping CR patch ---"
+              fi
+
+              # ---- Wait for Keycloak API ----
+              echo "--- Waiting for Keycloak API ---"
+              for i in $(seq 1 30); do
+                HTTP=$(curl -sk -o /dev/null -w "%{http_code}" "${SSO_URL}/realms/${REALM}/.well-known/openid-configuration") || true
+                if [ "${HTTP}" = "200" ]; then
+                  echo "  API ready"
+                  break
+                fi
+                echo "  Attempt ${i}/30 (HTTP ${HTTP})..."
+                sleep 10
+              done
+
+              # ---- Get admin token ----
+              ADMIN_USER=$(oc get secret keycloak-initial-admin -n keycloak -o jsonpath='{.data.username}' | base64 -d)
+              ADMIN_PASS=$(oc get secret keycloak-initial-admin -n keycloak -o jsonpath='{.data.password}' | base64 -d)
+              TOKEN=$(curl -sk "${SSO_URL}/realms/master/protocol/openid-connect/token" \
+                -d "grant_type=password&client_id=admin-cli&username=${ADMIN_USER}&password=${ADMIN_PASS}" | \
+                python3 -c "import sys,json; print(json.load(sys.stdin).get('access_token',''))")
+
+              if [ -z "${TOKEN}" ]; then
+                echo "ERROR: could not get Keycloak admin token"
+                exit 1
+              fi
+
+              # ---- Set loginTheme and displayName ----
+              curl -sk -X PUT "${SSO_URL}/admin/realms/${REALM}" \
+                -H "Authorization: Bearer ${TOKEN}" \
+                -H "Content-Type: application/json" \
+                -d "{\"loginTheme\": \"${THEME_NAME}\", \"displayName\": \"${DISPLAY_NAME}\"}"
+
+              echo "Realm loginTheme set to: ${THEME_NAME}"
+              echo "Realm displayName set to: ${DISPLAY_NAME}"
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+{{- end }}
