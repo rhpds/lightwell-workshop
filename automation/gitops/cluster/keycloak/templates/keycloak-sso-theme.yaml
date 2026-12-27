@@ -6,6 +6,8 @@ metadata:
   namespace: keycloak
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
 data:
   theme.properties: |
     parent={{ .Values.theme.parent }}
@@ -19,6 +21,8 @@ metadata:
   namespace: keycloak
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
 data:
   custom.css: |
     body#keycloak-bg {
