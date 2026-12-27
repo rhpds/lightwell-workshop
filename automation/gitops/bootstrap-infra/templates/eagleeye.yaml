@@ -35,6 +35,13 @@ spec:
           enabled: {{ .Values.gitopsPromoter.enabled }}
         attestationViewer:
           enabled: {{ .Values.attestationViewer.enabled }}
+        {{- with .Values.eagleeye.imageRegistry }}
+        image:
+          registry: {{ . }}
+          {{- with $.Values.eagleeye.imageTag }}
+          tag: {{ . }}
+          {{- end }}
+        {{- end }}
         cliImage: {{ .Values.cliImage }}
 {{ include "app-of-apps.syncPolicy" . | indent 2 }}
 {{- end }}
