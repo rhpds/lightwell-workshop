@@ -235,6 +235,8 @@ eagleeye:
   enabled: true
   repoURL: https://github.com/openshiftkraft/eagleeye.git
   targetRevision: b12773bacab1b3b48559d85313bbdabebdbd5198
+  imageRegistry: quay.io/tssc_demos
+  imageTag: sbom-view-latest
   operatorInterval: 15s
   # The upstream chart defaults to limits {memory: 512Mi} / requests {64Mi}.
   # That is sized for a handful of tenants and OOMKills on a workshop cluster:
