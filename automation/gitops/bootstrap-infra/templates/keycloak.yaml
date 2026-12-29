@@ -13,9 +13,4 @@ spec:
     helm:
       valuesObject:
         jobAnsibleImage: {{ .Values.jobAnsibleImage }}
-        theme:
-          enabled: true
-          name: custom-login
-          parent: keycloak.v2
-          overlayOpacity: 0.4
 {{ include "app-of-apps.syncPolicy" . | indent 2 }}
