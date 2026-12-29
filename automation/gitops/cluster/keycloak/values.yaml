@@ -1,7 +1,1 @@
 jobAnsibleImage: quay.io/agnosticd/ee-multicloud:chained-2026-08-05
-
-theme:
-  enabled: true
-  name: custom-login
-  parent: keycloak.v2
-  overlayOpacity: 0.4
