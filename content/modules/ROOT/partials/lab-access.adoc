@@ -30,7 +30,7 @@ browser windows — the links are there if you prefer your own tab.
 | https://snow-mock-snow-{guid}.{openshift_cluster_ingress_domain}[Snow^]
 | (no login required)
 
-| https://attestation-viewer-{guid}.{openshift_cluster_ingress_domain}[Attestation Viewer^] — OCI image referrers, SLSA provenance, dependency signatures
+| https://attestation-viewer-{guid}.{openshift_cluster_ingress_domain}[Attestation Viewer^] — OCI referrers, cosign signatures, SLSA provenance, SBOM, dependency signatures
 | (no login required)
 |===
 
