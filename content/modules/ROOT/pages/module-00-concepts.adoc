@@ -95,7 +95,7 @@ VEX is not directly demonstrated in this lab, but it is an important part of the
 
 An *attestation* is a _signed_ statement about a software artifact. The most important type for supply chain security is *SLSA provenance*: a machine-readable record of the build process - how the artifact was built, what went into it, who (or what) signed it, which pipeline ran, what source was used, what parameters were set, and when it happened.
 
-In this lab, *Tekton Chains* (part of OpenShift Pipelines) automatically creates SLSA provenance attestations for every pipeline run. After each build, Chains signs the container image using keyless Sigstore (via the cluster's *Trusted Artifact Signer*) and attaches the signed provenance as an OCI referrer to the image in the registry. This happens without any action from the developer — the platform produces the evidence as a by-product of the build. 
+In this lab, *Tekton Chains* (part of OpenShift Pipelines) automatically creates SLSA provenance attestations for every pipeline run. After each build, Chains signs the container image using keyless Sigstore (via the cluster's *Trusted Artifact Signer*) and attaches the signed provenance as an OCI referrer to the image in the registry. The pipeline also generates a CycloneDX SBOM and attaches it as a signed attestation alongside the build provenance. This happens without any action from the developer — the platform produces the evidence as a by-product of the build.
 
 The use of *Trusted Artifact Signer* (Sigstore) eliminates the use of long-life private keys for signing, prone to stealing, rotation and key management issues. In addition, it provides an auditable, searchable record of the signing process in a tamper-proof Transparency Database, called *Rekor*
 
