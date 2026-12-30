@@ -99,7 +99,8 @@ spec:
         - {name: POLICY_URL, value: "{{ $console }}/k8s/ns/{{ $ns }}/configmaps/{{ $policy }}"}
         - name: POLICY
           valueFrom: {configMapKeyRef: {name: {{ $policy }}, key: policy.yaml}}
-        - {name: CERT_IDENTITY, value: {{ $conforma.certificateIdentity | quote }}}
+        - {name: CHAINS_IDENTITY, value: {{ $conforma.chainsIdentity | quote }}}
+        - {name: PIPELINE_IDENTITY, value: {{ $conforma.pipelineIdentity | replace "GUID" $guid | quote }}}
         - {name: CERT_ISSUER, value: {{ $conforma.certificateOidcIssuer | quote }}}
         - {name: RHTAS_NAMESPACE, value: {{ $conforma.rhtasNamespace | quote }}}
       script: |

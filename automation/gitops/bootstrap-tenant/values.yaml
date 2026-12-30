@@ -330,8 +330,30 @@ apps:
                 - slsa_build_scripted_build.build_script_used
                 - slsa_build_scripted_build.build_task_image_results_found
                 - slsa_build_scripted_build.subject_build_task_matches
+                - sbom.found
+                - sbom_cyclonedx.cdx_supported_version
+                - tasks.pipeline_has_tasks
+                - tasks.successful_pipeline_tasks
+                - tasks.required_tasks_found
+            ruleData:
+              signing_identities:
+                sbom:
+                  certificate_identity_regexp: "^https://kubernetes.io/namespaces/build-.*/serviceaccounts/pipeline$"
+                  certificate_oidc_issuer: "https://kubernetes.default.svc"
+                  rekor_url: "http://rekor-server.trusted-artifact-signer.svc"
+                  ignore_rekor: false
+          - name: lightwell
+            policy:
+              - /work/custom-policy
+            config:
+              include:
+                - lightwell_dep_signatures.attestation_found
+                - lightwell_dep_signatures.no_failed_signatures
+                - lightwell_dep_signatures.missing_signatures
       # who signs: Tekton Chains' service account, through the cluster's Fulcio
-      certificateIdentity: https://kubernetes.io/namespaces/openshift-pipelines/serviceaccounts/tekton-chains-controller
+      chainsIdentity: https://kubernetes.io/namespaces/openshift-pipelines/serviceaccounts/tekton-chains-controller
+      # who signs SBOMs and dependency-signatures attestations: the pipeline SA in build-{guid}
+      pipelineIdentity: https://kubernetes.io/namespaces/build-GUID/serviceaccounts/pipeline
       certificateOidcIssuer: https://kubernetes.default.svc
       # the cluster's Trusted Artifact Signer: ec comes from its CLI server, keys from its TUF
       rhtasNamespace: trusted-artifact-signer
