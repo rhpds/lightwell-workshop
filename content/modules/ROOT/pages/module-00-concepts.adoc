@@ -101,7 +101,8 @@ The use of *Trusted Artifact Signer* (Sigstore) eliminates the use of long-life 
 
 As a Kubernetes controller, *Tekton Chains* is managed by the platform team and thus out of control of the pipeline owner, which in the case of embedded pipelines-as-code (PaC) is the development team that owns the git repository. This separation of concerns (attestation happens as "3rd party oversight") is a requirement of *"SLSA Level 3 Compliance"*. 
 
-These attestations are what *Conforma* (part of Trusted Artifact Signer) checks before allowing an image into production: a valid signature and SLSA provenance must be present, or promotion is blocked. You will see this in Modules 2 and 3.
+
+These attestations are what *Conforma* (part of Trusted Artifact Signer) checks before allowing an image into production: a valid signature and SLSA provenance (as well as some other attributes) must be present, or promotion is blocked. You will see this in Modules 2 and 3.
 
 As a summary, our platform is SLSA Level 3 compliant (and thus are the generated build artifacts, as they include that signed, machine-readable proof of how and where they were built), because we have
 
