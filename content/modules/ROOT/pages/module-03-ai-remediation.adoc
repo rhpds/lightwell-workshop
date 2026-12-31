@@ -234,7 +234,7 @@ Once QA reports healthy, the promoter proposes `prod-next` into `prod` as a merg
 
 Only when Conforma passes does the promotion MR become mergeable. This is the same policy gate described in detail in the "Renovate" (Quick Fix) section of this workshop. All application promotions use the same policy gate - in a real life environment this doesn't have to be the case - this is just for simplicity in this workshop environment.
 
-For reference, open the xref:module-02-renovate.adoc#conforma-policy-detail[What does Conforma check?] collapsible section in that module again.
+For reference, you can open the xref:module-02-renovate.adoc#conforma-policy-detail[What does Conforma check?] collapsible section in that module again.
 
 *Step 5: PROD promotion (manual)*
 
@@ -389,7 +389,7 @@ At this point, three of the four apps (`wire-transfer-audit`, `wire-transfer-not
 
 This is where the full automation path proves its value. The CI system caught the behavioral change before it reached production, and now an AI agent will analyze the failure and propose a fix.
 
-==== Investigate the Failure
+==== *Investigate the Failure*
 
 . In the EagleEye campaign view, expand the `wire-transfer-svc` row. You can see the automation failed at the *Checks* stage.
 +
@@ -405,7 +405,7 @@ The `report-validation` task reported this failure back to the merge request in 
 +
 image::m3-adapt-plan-validation-failed.png["The merge request for wire-transfer-svc with a failing regression check in the validation table",link=_images/m3-adapt-plan-validation-failed.png,window=_images]
 
-==== Review the remIQ Analysis and Plan
+==== *Review the remIQ Analysis and Plan*
 
 As a result of the test failure, a deep analysis was performed automatically using _remIQ_ and https://github.com/rgctl/rgctl[_rgctl_^] — a static analysis based on knowledge graphs that costs no LLM tokens. The analysis examined the application's code paths against the backport brief, identified the affected methods, and produced a remediation plan. This plan was dropped into the merge request as a comment.
 
@@ -439,14 +439,14 @@ To keep the exercise readable, the remIQ details are below. Expand to read how i
 remIQ uses knowledge graphs (RGCTL) to analyze code paths without consuming LLM tokens. When `<app>-pr-check` detects a test regression, remIQ reads the backport brief — a description of what changed in the Lightwell rebuild, supplied via OSV data — and traces the affected methods through the application's dependency graph. It produces an OpenSpec patch plan: a structured description of what needs to change and why, written for an AI agent to execute. This plan gives the agent rich context, reducing token spend and improving accuracy compared to having an LLM analyze the code from scratch.
 ====
 
-==== Approve the Plan
+==== *Approve the Plan*
 
 . On the **issue** (not the MR), comment on the issue with `/approve-plan`. This is the human gate that authorizes the agent to execute the fix plan, and triggers the AI agent to execute the fix plan in an OpenShell sandbox.
 . Navigate back to the EagleEye campaign view and watch the `wire-transfer-svc` row. The status should change from *Waiting for approval* to *Fix in progress*. 
 +
 image::m3-eagleeye-plan-executing.png["The remIQ plan issue showing static analysis findings and proposed fix tasks",link=_images/m3-eagleeye-plan-executing.png,window=_images]
 
-==== Watch the Agent in OpenShell
+==== *Watch the Agent in OpenShell*
 
 The agent runs in OpenShell — a secure, sandboxed execution environment on OpenShift with:
 
@@ -499,7 +499,7 @@ You can follow the agent's work in two ways from EagleEye:
 image::m3-openshell-session.png["The OpenShell live session log showing the agent working on the fix",link=_images/m3-openshell-session.png,window=_images]
 * Click the *Traces* link to see the OpenTelemetry traces in the OpenShift Tracing console (Tempo), showing each LLM call, tool use, and timing
 
-==== Approve the Blocked Network Request
+==== *Approve the Blocked Network Request*
 
 As the agent works, it will attempt to reach `npmjs.org` to look up a package. This attempt was purposefully configured for this workshop to demonstrate the effect, but any unapproved attempt to escape the sandbox is caught the same way. OpenShell's default-deny egress policy blocks the call.
 
@@ -517,7 +517,7 @@ This is the security model in action: the agent runs with the minimum necessary 
 
 NOTE: A blocked network request does not kill the sandbox or stop the agent. The agent continues working — not every blocked call is fatal. For example, `npmjs.org` is used by OpenCode to look up packages at startup, and the agent proceeds without them. Similarly, the agent may encounter test failures while trying different remediation approaches, which are expected as part of the fix cycle. The policy violation is logged for auditing, and the blocked endpoint is proposed as a rule you can approve for this or future runs. OpenShell's enforcement mode (`enforce`) blocks and logs the traffic; an `audit` mode is also available that only logs without blocking, useful during initial policy development.
 
-==== View the Agent Trace
+==== *View the Agent Trace*
 
 From EagleEye, click the *Traces* link to open the agent trace in Tempo (Observe → Traces in the OpenShift Console). You can expand individual traces to see the detail. The most interesting trace is the one with thousands of spans representing the agent at work — LLM calls, tool invocations, file reads and writes, and test executions. The raw trace view in the console can be dense due to the volume of spans (OpenCode uses SQLite for internal record keeping, which adds SQL spans), but these traces are valuable for downstream dashboards and audit tooling.
 
@@ -531,7 +531,7 @@ To keep the exercise readable, the OpenShell details are below. Expand to read h
 When you comment `/approve-plan` on the issue, the adapt-plan Tekton pipeline starts. It creates an OpenShell sandbox (an `AgentSandbox` custom resource) with the remIQ plan as context. The agent (OpenCode) runs inside the sandbox with a default-deny network policy — only explicitly allowed endpoints are reachable. Credentials for GitLab, TPA, and the LLM are injected via OpenShell provider profiles, not environment variables or mounted secrets. The agent's session is streamed to OpenTelemetry via the OpenShell integration, and traces are stored in Tempo. When the agent finishes, it pushes its changes to the merge request branch, which triggers a new `<app>-pr-check` run.
 ====
 
-==== Wait for the Agent to Complete
+==== *Wait for the Agent to Complete*
 
 The agent proposes application and test code changes in the form of a commit on the same merge request, then the tests are re-run automatically. This process can take 5–10 minutes total. You can watch the progress via EagleEye's campaign view and the OpenShell session log.
 
@@ -541,7 +541,7 @@ Once the agent completes, EagleEye reflects the new state — the `wire-transfer
 
 image::m3-eagleeye-wts-waiting-merge.png["EagleEye showing wire-transfer-svc with checks passed, waiting for merge",link=_images/m3-eagleeye-wts-waiting-merge.png,window=_images]
 
-==== Optional: Take Over in Dev Spaces
+==== *Optional: Take Over in Dev Spaces*
 
 NOTE: This section is optional. If the agent successfully fixed the code and the merge request is ready, skip ahead to <<merge-and-deploy>>. If the agent failed, or if you have time and want to explore the human handoff workflow, expand the section below.
 
@@ -601,7 +601,7 @@ The push triggers a new `<app>-pr-check` run on the merge request. Once it passe
 ====
 
 [[merge-and-deploy]]
-==== Merge and Deploy
+==== *Merge and Deploy*
 
 . In EagleEye, click the *Merge (waiting)* link in the `wire-transfer-svc` row to open the merge request in GitLab.
 . Review the agent's code changes and confirm the validation table is fully green. You may need to refresh the MR page — the easiest way is to click the merge request breadcrumb link at the very top of the page.
@@ -623,6 +623,7 @@ image::m3-eagleeye-all-qa.png["EagleEye showing all four wire-transfer apps depl
 
 For each application, Argo Promoter has opened a promotion merge request in `acme-deployment` once QA was healthy and the Conforma policy gate passed. Each promotion MR verifies:
 
+--
 * The image carries a valid cryptographic signature (Tekton Chains / Sigstore)
 * SLSA provenance attestations are present
 ** The image has been built by approved build system
@@ -630,8 +631,9 @@ For each application, Argo Promoter has opened a promotion merge request in `acm
 ** A signed SBOM is present and valid
 * A dependency signature attestation is present
 ** There are no "failed" signature verifications listed in the dependency signature attestation (as these would indicate a possible supply chain attack by injecting a malicious dependency)
+--
 
-. In GitLab, navigate to the homepage and click on the `acme-deployment` project under `acme-{guid}`, then select *Merge requests* in the left navigation. You should see promotion MRs for each `wire-transfer` app.
+. In GitLab, navigate to the homepage and click on the `acme-deployment` project under `acme-{guid}`, then select *Merge requests* in the left navigation (or click https://gitlab-gitlab.{openshift_cluster_ingress_domain}/acme-{guid}/acme-deployment/-/merge_requests[here^,window=_gitlab]). You should see promotion MRs for each `wire-transfer` app.
 . Click on each merge request, and click *Merge* to merge them to PROD.
 
 image::m3-promotion-mrs.png["Promotion merge requests for the wire-transfer apps in acme-deployment",link=_images/m3-promotion-mrs.png,window=_images]
