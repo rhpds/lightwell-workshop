@@ -541,7 +541,7 @@ NOTE: Using a configMap is just one way to provide rule configuration and data t
 
 === Confirm the App Is Running in Production
 
-. Switch to the *OpenShift Console* tab. In the left-hand menu, navigate to *Workloads* → *Topology* and select the `{user}-app` namespace from the project dropdown (or https://console-openshift-console.{openshift_cluster_ingress_domain}/k8s/ns/user-{guid}-app?view=graph[click here^,window=_conmsole])
+. Switch to the *OpenShift Console* tab. In the left-hand menu, navigate to *Workloads* → *Topology* and select the `{user}-app` namespace from the project dropdown (or https://console-openshift-console.{openshift_cluster_ingress_domain}/topology/ns/user-{guid}-app?view=graph[click here^,window=_console])
 +
 You should see all six Acme applications with both QA and PROD deployments (12 total)
 +
