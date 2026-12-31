@@ -50,7 +50,8 @@ The Red Hat OpenShift Platform closes that gap:
 
 * *TPA* answers "which of my apps are affected?" in seconds — from SBOM data, not manual investigation
 * *OpenShift Pipelines* builds, tests, signs, and promotes automatically — with dependency signature verification and SLSA provenance at every step, provided by *Tekton Chains* (viewable through the Attestation Viewer for workshop purposes)
-* *Conforma* gates promotion between environments — no image reaches production without verified signatures, provenance, and an SBOM
+
+* *Conforma* gates promotion between environments — no image reaches production without verified signatures, build provenance attestations, and an SBOM
 * *OpenShell* runs AI agents in a secure sandbox when the remediation requires application code changes — with default-deny egress, credential injection via providers, and full traceability via OpenTelemetry
 * *Argo CD + Argo Promoter* deploys through QA and production with gated promotion — humans approve production, the platform handles the rest
 * *ITSM integration* (Snow in this lab, but any ITSM platform works — ServiceNow, Jira Service Management, BMC Helix) tracks the incident from the moment a remediation is detected through to the moment the application is running in production

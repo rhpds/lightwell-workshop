@@ -192,7 +192,8 @@ image::m3-qa-vs-prod-footer.png["Side by side comparison of QA (patched) and PRO
 === Promote to Production
 
 . In the OpenShift Console, navigate back to *EagleEye* → *CVE Remediations*, then select the *Campaigns* tab. Expand the `benefits-mgmt-app` row if needed. The *Status* column shows *waiting for approval*. Click on it to open the promotion merge request in GitLab.
-. Review the promotion MR — this is the Conforma-gated merge request in `acme-deployment` that promotes the patched image to production. The pipeline attached to the MR has verified the image signature, SLSA provenance, and SBOM presence.
+
+. Review the promotion MR — this is the Conforma-gated merge request in `acme-deployment` that promotes the patched image to production. The pipeline attached to the MR has verified the image signature, SLSA provenance, SBOM presence and some other attestations / attributes (see below).
 . Click *Merge* to promote `benefits-mgmt-app` to production.
 
 .*How was it done?*
@@ -217,15 +218,23 @@ The hydration pipeline renders per-app/per-environment branches:
 
 Argo Promoter watches these branches. QA has `autoMerge: true` in the PromotionStrategy, so the promoter merges `qa-next` into `qa` automatically and Argo CD deploys the application to QA.
 
-*Step 4: Conforma policy gate*
+*Step 4: Supply Chain Security: Conforma policy gate*
 
 Once QA reports healthy, the promoter proposes `prod-next` into `prod` as a merge request. Before this MR becomes mergeable, the Conforma check runs as a `proposedCommitStatus` on the PROD proposal. It uses `ec validate image` to verify:
 
-* The image's cryptographic signature (Tekton Chains / Sigstore)
-* SLSA provenance attestation
-* SBOM presence
+--
+* The image carries a valid cryptographic signature (Tekton Chains / Sigstore)
+* SLSA provenance attestations are present
+** The image has been built by approved build system
+** The build process included defined tasks
+** A signed SBOM is present and valid
+* A dependency signature attestation is present
+** There are no "failed" signature verifications listed in the dependency signature attestation (as these would indicate a possible supply chain attack by injecting a malicious dependency)
+--
 
-Only when Conforma passes does the promotion MR become mergeable.
+Only when Conforma passes does the promotion MR become mergeable. This is the same policy gate described in detail in the "Renovate" (Quick Fix) section of this workshop. All application promotions use the same policy gate - in a real life environment this doesn't have to be the case - this is just for simplicity in this workshop environment.
+
+For reference, open the xref:module-02-renovate.adoc#conforma-policy-detail[What does Conforma check?] collapsible section in that module again.
 
 *Step 5: PROD promotion (manual)*
 
@@ -614,9 +623,13 @@ image::m3-eagleeye-all-qa.png["EagleEye showing all four wire-transfer apps depl
 
 For each application, Argo Promoter has opened a promotion merge request in `acme-deployment` once QA was healthy and the Conforma policy gate passed. Each promotion MR verifies:
 
-* Image carries a valid cryptographic signature
-* SLSA provenance attestation is present
-* SBOM was uploaded for this build
+* The image carries a valid cryptographic signature (Tekton Chains / Sigstore)
+* SLSA provenance attestations are present
+** The image has been built by approved build system
+** The build process included defined tasks
+** A signed SBOM is present and valid
+* A dependency signature attestation is present
+** There are no "failed" signature verifications listed in the dependency signature attestation (as these would indicate a possible supply chain attack by injecting a malicious dependency)
 
 . In GitLab, navigate to the homepage and click on the `acme-deployment` project under `acme-{guid}`, then select *Merge requests* in the left navigation. You should see promotion MRs for each `wire-transfer` app.
 . Click on each merge request, and click *Merge* to merge them to PROD.
@@ -756,7 +769,8 @@ The Release Dashboard shows what is running in each environment right now and ho
 
 Take a moment to explore two links:
 
-. Click the *conforma* badge in the PROD card to view the Conforma policy gate checks that were evaluated before the image was allowed into production — image signature verification, SLSA provenance, and SBOM presence.
+
+. Click the *conforma* badge in the PROD card to view the Conforma policy gate checks that were evaluated before the image was allowed into production — image signature verification, SLSA provenance, and SBOM presence, among others.
 +
 image::m3-release-dashboard-conforma.png["Conforma policy gate results showing passed checks for image signature and provenance",link=_images/m3-release-dashboard-conforma.png,window=_images]
 
@@ -789,7 +803,7 @@ This workshop uses six applications because it is a multi-person lab environment
 * *OpenShift Pipelines (Tekton)* — event-driven intake, build, test, sign, promote
 * *Trusted Profile Analyzer* — blast-radius analysis: "which of my apps are affected?"
 * *Trusted Artifact Signer* — keyless signing & verification with SLSA provenance
-* *Conforma* — promotion gates verifying signatures, provenance, and SBOMs
+* *Conforma* — promotion gates verifying signatures, provenance, SBOMs and other build attestations
 * *Argo CD + Argo Promoter* — GitOps deployment with gated QA → PROD promotion
 * *OpenShell* — secure, sandboxed AI agent execution with default-deny egress
 * *Dev Spaces + OpenCode* — cloud IDE fallback when the agent needs human help

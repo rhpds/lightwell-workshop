@@ -304,7 +304,7 @@ The `verify-dependency-signatures` task checks every dependency artifact before 
 * *Maven Central dependencies* — PGP `.asc` signatures are fetched from the Nexus proxy and verified against a set of trusted public keys stored in a `maven-trusted-pgp-keys` ConfigMap in your build namespace. https://console-openshift-console.{openshift_cluster_ingress_domain}/k8s/ns/build-{guid}/configmaps/maven-trusted-pgp-keys[This ConfigMap^] contains armored PGP public keys for major publishers like Jackson, Quarkus/Red Hat, Netty, Apache Commons, and others. Adding a new trusted publisher is a ConfigMap update — no image rebuild required.
 * *Lightwell `.rhlw` dependencies* — verified against Sigstore provenance bundles (`.provenance.sigstore.json`) published alongside each remediated JAR. The verify task uses cosign (downloaded from the cluster's Trusted Artifact Signer) with Red Hat's *PNC Provenance Signing Key 1* (ECDSA P-256), stored in a `pnc-provenance-signing-key` https://console-openshift-console.{openshift_cluster_ingress_domain}/k8s/ns/build-{guid}/configmaps/pnc-provenance-signing-key[ConfigMap^] in your build namespace. This key is a copy of the public key published at https://docs.redhat.com/en/documentation/lightwell_network/current/configure-verify_provenance_for_java_artifacts[Red Hat's Lightwell documentation^]. This is key-based verification, not keyless — it works in disconnected environments because the trust is anchored to a known Red Hat public key distributed via GitOps, not dependent on external Sigstore infrastructure.
 
-Each dependency is categorized: `integrity_and_identity` (signature valid and signing key is in the trust store), `integrity_only` (signature valid but key not in trust store), `missing` (no signature available), or `failed` (bad signature — artifact could have been tampered with). The full report is then attached to the built container image as a signed OCI attestation by the `attest-dependency-report` task, making it discoverable and verifiable downstream.
+Each dependency is categorized: `integrity_and_identity` (signature valid and signing key is in the trust store), `integrity_only` (signature valid but key not in trust store), `missing` (no signature available), or `failed` (bad signature — artifact could have been tampered with). The full report is then attached to the built container image as a signed OCI attestation by the `attest-dependency-report` task, making it discoverable and verifiable downstream, for example by *Conforma* policy checks.
 
 To view the trusted keys: in the OpenShift Console, navigate to *Workloads* → *ConfigMaps*, select the `build-{guid}` namespace from the dropdown. You will find two ConfigMaps:
 
@@ -313,13 +313,13 @@ To view the trusted keys: in the OpenShift Console, navigate to *Workloads* → 
 
 image::m2-trusted-pgp-keys-configmap.png["The trusted keys ConfigMaps in the OpenShift Console",link=_images/m2-trusted-pgp-keys-configmap.png,window=_images]
 
-NOTE: In this workshop, the pipeline only *reports* the result of signature verification — it does not fail the build. For example, some upstream artifacts on Maven Central do not have published public keys, and sometimes you have no choice if the upstream does not publish known good keys. You could also sign trusted artifacts with your own signature and verify that all artifacts used in a build come from a trusted source. In a production environment, you would want stricter controls to stop builds that fail verification. We will explore this in more depth in the next module.
+NOTE: In this workshop, the pipeline only *reports* the result of signature verification — it does not fail the build. For example, some upstream artifacts on Maven Central do not have published public keys, and sometimes you have no choice if the upstream does not publish known good keys. You could also sign trusted artifacts with your own signature and verify that all artifacts used in a build come from a trusted source. In a production environment, you would want stricter controls to stop builds that fail verification. We will explore this in more depth in the next chapter.
 ====
 
 
-=== Viewing the Build Attestations
+=== Supply Chain Security: Inspecting the Build Attestations
 
-The pipeline just built, signed, and attested a container image. You can see the evidence directly.
+The pipeline just built, signed, and attested a container image. You can inspect the evidence directly. These attestations will be used in later steps to verify _only legitimate images_ will be promoted or deployed.
 
 . Open the *Attestations* tab in the Showroom tab bar (or navigate to *EagleEye* → *SLSA Attestations* in the OpenShift Console).
 +
@@ -356,35 +356,192 @@ image::m2-eagleeye-depsig-detail.png["The custom Dependency Signatures Attestati
 
 
 
-At this point, the application is remediated and the new container image is built, signed, and pushed to the registry. The pipeline commits the new image tag to the `acme-deployment` repository, which triggers the hydration and promotion flow — Argo CD deploys the patched application to QA automatically. Production promotion requires merging a separate promotion MR that only opens once the Conforma policy gate passes (image signature, SLSA provenance, SBOM). You will explore this promotion flow in depth in the next module, but let's get a sneak peek now.
+
+At this point, the application is remediated and the new container image is built, signed, attested and pushed to the registry. The pipeline commits the new image tag to the `acme-deployment` repository, which triggers the hydration and promotion flow — Argo CD deploys the patched application to QA automatically. Production promotion requires merging a separate promotion MR that only opens once the Conforma policy gate passes (image signature, SLSA provenance, SBOM, other build attributes). You will explore this promotion flow in depth in the next module, but let's get a sneak peek now.
 
 === Promoting to Production
 
-. In GitLab, navigate back to the home page and open the `acme-{guid}/acme-deployment` project.
-. Click *Merge requests* in the left navigation. You should see an open promotion MR for `report-generator-app` — this was created by Argo Promoter once the application was healthy in QA.
+. In GitLab, navigate back to the home page and open the `acme-{guid}/acme-deployment` project (or follow https://gitlab-gitlab.{openshift_cluster_ingress_domain}/acme-{guid}/acme-deployment[this link^,window=_gitlab]).
+. Click https://gitlab-gitlab.{openshift_cluster_ingress_domain}/acme-{guid}/acme-deployment/-/merge_requests[*Merge requests*^,window=_gitlab] in the left navigation. You should see an open promotion MR for `report-generator-app` — this was created by Argo Promoter once the application was healthy in QA.
 +
 image::m2-promotion-mr.png["The promotion merge request for report-generator-app in acme-deployment",link=_images/m2-promotion-mr.png,window=_images]
-. Open the merge request. At the bottom of the MR you will see a pipeline status — click *Pipeline #_xxx_ passed* to open the pipeline detail.
+. Open the merge request. In the MR you will see a pipeline status — click *Pipeline #_xxx_ passed* to open the pipeline detail.
 +
-image::m2-promotion-mr-pipeline-link.png["The promotion MR showing Pipeline passed",link=_images/m2-promotion-mr-pipeline-link.png,window=_images]
-. In the pipeline view, click on the *conforma* step to see its output. This is the Conforma policy gate — it verifies:
+image::m2-link-to-hydration-pipeline.png["The promotion MR showing Pipeline passed",link=_images/m2-link-to-hydration-pipeline.png,window=_images]
 +
+
+. In the pipeline view, click on the *conforma* step to see its output. 
++
+image::m2-promotion-mr-pipeline-link.png["The promotion MR Pipeline details",link=_images/m2-promotion-mr-pipeline-link.png,window=_images]
++
+*Supply Chain Security:* This is the Conforma policy gate — it verifies 17 policies (in our example):
++
+image::m2-conforma-pipeline-header.png["The conforma step output header showing the overall validation status and number of rules validated",link=_images/m2-conforma-pipeline-header.png,window=_images]
++
+Among these are:
++
+--
 * The image carries a valid cryptographic signature (Tekton Chains / Sigstore)
-* SLSA provenance attestation is present
+* SLSA provenance attestations are present
+** The image has been built by approved build system
+** The build process included defined tasks
+** A signed SBOM is present and valid
+* A dependency signature attestation is present
+** There are no "failed" signature verifications listed in the dependency signature attestation (as these would indicate a possible supply chain attack by injecting a malicious dependency)
+--
 +
 image::m2-conforma-pipeline.png["The conforma step output showing signature and provenance checks passed",link=_images/m2-conforma-pipeline.png,window=_images]
 +
 These are the same checks that gate every production promotion in the next module. No image reaches production without passing them.
 +
 
-NOTE: These are the same attestations stored as OCI referrers you just inspected in the Attestation Viewer — Conforma's `ec validate image` reads the signed attestations from the registry and evaluates them against policy. You can verify the same evidence yourself at any time.
+NOTE: Conforma inspects the same attestations stored as OCI referrers you just inspected in the Attestation Viewer — Conforma's `ec validate image` reads the signed attestations from the registry and evaluates them against policy. You can verify the same evidence yourself at any time.
 
+[[conforma-policy-detail]]
+.*What does Conforma check?* (click to expand)
+[%collapsible]
+====
+The Conforma gate runs `ec validate image` against each image proposed for production. It evaluates 17 rules across two policy sources.
 
+*Built-in checks (always evaluated)*
+
+[cols="2,4",options="header"]
+|===
+| Rule | What it checks
+
+| `builtin.image.signature_check`
+| The container image has a valid cosign signature matching the configured certificate identity and OIDC issuer.
+
+| `builtin.attestation.signature_check`
+| Each in-toto attestation attached to the image has a valid cosign signature.
+
+| `builtin.attestation.syntax_check`
+| Each attestation is well-formed JSON conforming to the in-toto statement specification.
+|===
+
+*Source 1: Red Hat Conforma release-policy bundle*
+
+These rules come from the Conforma release-policy OCI bundle. Only the rules listed in the policy configuration are evaluated. You can find the complete https://conforma.dev/docs/policy/release_policy.html[Conforma Release Policy here^,window=_conforma].
+
+[cols="1",frame="all",grid="all"]
+|===
+| *Attestation and provenance*
+a|
+[cols="2,4",options="header"]
+!===
+! Rule ! What it checks
+
+! `attestation_type.known_attestation_type`
+! The SLSA provenance attestation uses a known in-toto statement type.
+
+! `slsa_provenance_available.attestation_predicate_type_accepted`
+! The SLSA provenance uses an accepted predicate type (`https://slsa.dev/provenance/v0.2` or `v1`).
+!===
+
+| *Build integrity (SLSA)*
+a|
+[cols="2,4",options="header"]
+!===
+! Rule ! What it checks
+
+! `slsa_build_build_service.slsa_builder_id_found`
+! The SLSA provenance contains a builder ID field identifying the build system.
+
+! `slsa_build_build_service.slsa_builder_id_accepted`
+! The builder ID is `https://tekton.dev/chains/v2` — confirming the image was built by Tekton Pipelines and attested by Tekton Chains.
+
+! `slsa_build_scripted_build.build_script_used`
+! The build used a scripted (reproducible) build process, not a manual or ad-hoc build.
+
+! `slsa_build_scripted_build.build_task_image_results_found`
+! The build task produced `IMAGE_URL` and `IMAGE_DIGEST` results, which Tekton Chains uses to identify what was built.
+
+! `slsa_build_scripted_build.subject_build_task_matches`
+! The image digest in the SLSA provenance subject matches the digest produced by the build task.
+!===
+
+| *SBOM (Software Bill of Materials)*
+a|
+[cols="2,4",options="header"]
+!===
+! Rule ! What it checks
+
+! `sbom.found`
+! A signed SBOM attestation (CycloneDX or SPDX) is attached to the image, verified using the pipeline service account identity.
+
+! `sbom_cyclonedx.cdx_supported_version`
+! The CycloneDX SBOM uses a supported schema version (1.4 through 1.7).
+!===
+
+| *Pipeline task execution*
+a|
+[cols="2,4",options="header"]
+!===
+! Rule ! What it checks
+
+! `tasks.pipeline_has_tasks`
+! The PipelineRun attestation contains at least one task.
+
+! `tasks.successful_pipeline_tasks`
+! All tasks in the PipelineRun completed successfully.
+
+! `tasks.required_tasks_found`
+! Three specific tasks ran in the pipeline: `verify-dependency-signatures`, `attest-dependency-report`, and `run-tests`.
+!===
+|===
+
+*Source 2: Custom Lightwell dependency-signatures rules*
+
+These are custom Rego rules specific to the Lightwell supply chain. They inspect the dependency-signatures attestation produced by the `verify-dependency-signatures` and `attest-dependency-report` pipeline tasks.
+
+[cols="2,4",options="header"]
+|===
+| Rule | What it checks
+
+| `lightwell_dep_signatures.attestation_found`
+| A signed attestation with predicate type `https://lightwell.redhat.com/dependency-signatures/v1` is attached to the image.
+
+| `lightwell_dep_signatures.no_failed_signatures`
+| No dependency has `status: "failed"`. A failed status means the cryptographic signature did not match the artifact — potential tampering. *Blocks promotion.*
+
+| `lightwell_dep_signatures.missing_signatures`
+| *Warning* (does not block promotion). Reports each dependency with no signature found, highlighting gaps in signature coverage.
+|===
+
+_Dependency statuses:_
+
+[cols="2,2,2",options="header"]
+|===
+| Status | Meaning | Conforma result
+
+| `integrity_and_identity`
+| Signature valid, signer's key is in the trust store
+| Pass
+
+| `integrity_only`
+| Signature valid, but signing key not in trust store
+| Pass
+
+| `missing`
+| No signature found
+| *Warning* — reported but does not block
+
+| `failed`
+| Signature does not match the artifact
+| *Deny* — potential tampering
+|===
+
+To inspect the policy configuration on the cluster, navigate to *Workloads* → *ConfigMaps* in the `build-{guid}` namespace and look for `conforma-policy-<hash>` https://console-openshift-console.{openshift_cluster_ingress_domain}/k8s/ns/build-{guid}/core~v1~ConfigMap?name=conforma[here^].
+
+NOTE: Using a configMap is just one way to provide rule configuration and data to conforma. You could also store it in a gitops fashion in a separate repo in git.
+====
+
+[start=5]
 . Return to the merge request and click *Merge* to promote `report-generator-app` to production.
 
 === Confirm the App Is Running in Production
 
-. Switch to the *OpenShift Console* tab. In the left-hand menu, navigate to *Workloads* → *Topology* and select the `{user}-app` namespace from the project dropdown.
+. Switch to the *OpenShift Console* tab. In the left-hand menu, navigate to *Workloads* → *Topology* and select the `{user}-app` namespace from the project dropdown (or https://console-openshift-console.{openshift_cluster_ingress_domain}/k8s/ns/user-{guid}-app?view=graph[click here^,window=_conmsole])
 +
 You should see all six Acme applications with both QA and PROD deployments (12 total)
 +
