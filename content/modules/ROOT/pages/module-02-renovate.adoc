@@ -531,7 +531,7 @@ _Dependency statuses:_
 | *Deny* — potential tampering
 |===
 
-To inspect the policy configuration on the cluster, navigate to *Workloads* → *ConfigMaps* in the `build-{guid}` namespace and look for `conforma-policy-<hash>` https://console-openshift-console.{openshift_cluster_ingress_domain}/k8s/ns/build-{guid}/core~v1~ConfigMap?name=conforma[here^].
+To inspect the policy configuration on the cluster, navigate to *Workloads* → *ConfigMaps* in the `build-{guid}` namespace and look for `conforma-policy-<hash>` https://console-openshift-console.{openshift_cluster_ingress_domain}/k8s/ns/build-{guid}/core{tilde}v1{tilde}ConfigMap?name=conforma[here^].
 
 NOTE: Using a configMap is just one way to provide rule configuration and data to conforma. You could also store it in a gitops fashion in a separate repo in git.
 ====
